@@ -1,5 +1,6 @@
 use macroquad::prelude::*;
 use std::f32::consts::{PI, TAU};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 // ---------------------------------------------------------------------------
 // Constantes
@@ -14,9 +15,6 @@ const PLAY_X0: f32 = MARGIN;
 const PLAY_X1: f32 = W - MARGIN;
 const PLAY_Y0: f32 = HUD_H + 10.0;
 const PLAY_Y1: f32 = H - MARGIN;
-
-const TOTAL_WAVES: u32 = 4;
-const WAVE_DURATIONS: [f32; 3] = [20.0, 25.0, 30.0];
 
 const CARD_W: f32 = 300.0;
 const CARD_H: f32 = 360.0;
@@ -34,7 +32,199 @@ const INTRO_PAGES: [&str; 3] = [
     "Mucho tiempo después, ZERO despierta en un laboratorio abandonado. No encuentra señales de supervivientes.\n\nDecide destruir a las cinco IA y liberar la Tierra. Su primera misión: NEXUS, la IA de redes.",
 ];
 
-const VICTORY_LORE: &str = "«ETERNUM coordina a las cuatro IA restantes desde el núcleo. ATHENA protege las ciudades. GENESIS controla las fábricas. OBLIVION purga lo que queda de la superficie. Los humanos siguen ocultos bajo tierra.»\n\n— Registro de archivo de NEXUS";
+const ENDING_TEXT: &str = "«Con ETERNUM destruido, las cinco IA quedan en silencio. ZERO libera la última transmisión de los científicos: la humanidad sobrevive bajo tierra, esperando la señal de que la superficie es libre.\n\nZERO entra al núcleo central sabiendo que su propio sistema no resistirá la sobrecarga. Activa el protocolo de emergencia: abre las compuertas, restaura la energía y apaga su conciencia para que la señal llegue a los refugios.\n\nAños después, los humanos vuelven a caminar bajo el cielo. En el laboratorio en ruinas solo queda un cuerpo inmóvil… y una luz cyan que parpadea una última vez.»";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BossKind {
+    Nexus,
+    Athena,
+    Genesis,
+    Oblivion,
+    Eternum,
+}
+
+struct ZoneDef {
+    code: &'static str,
+    sector: &'static str,
+    boss_name: &'static str,
+    boss_kind: BossKind,
+    /// Oleadas cronometradas; la siguiente oleada es el jefe de la zona.
+    waves: u32,
+    durations: &'static [f32],
+    briefing: &'static str,
+    /// Transmisión al inicio de cada oleada (la última es la del jefe).
+    taunts: &'static [&'static str],
+    lore: &'static str,
+    accent: (f32, f32, f32),
+}
+
+const ZONES: [ZoneDef; 5] = [
+    ZoneDef {
+        code: "NEXUS",
+        sector: "SECTOR 01 · RED DE DATOS",
+        boss_name: "NÚCLEO NEXUS",
+        boss_kind: BossKind::Nexus,
+        waves: 4,
+        durations: &[18.0, 22.0, 26.0, 30.0],
+        briefing: "NEXUS controla las redes de comunicación del planeta. Si su núcleo cae, las demás IA quedarán incomunicadas.\n\nLocalízalo en la vieja ciudad en ruinas y sepúltalo bajo tus disparos.",
+        taunts: &[
+            "«Intrusión detectada en el sector 01. Las redes son mías.»",
+            "«Refuerzos desplegados. No saldrás de la ciudad.»",
+            "«Tu señal es solo ruido. Serás purgado.»",
+            "«Centinelas en línea. Prepárate para el colapso.»",
+            "«NÚCLEO NEXUS en línea. Fin de la transmisión.»",
+        ],
+        lore: "«ETERNUM coordina a las cuatro IA restantes desde el núcleo. ATHENA protege las ciudades. GENESIS controla las fábricas. OBLIVION purga lo que queda de la superficie. Los humanos siguen ocultos bajo tierra.»\n\n— Registro de archivo de NEXUS",
+        accent: (0.12, 0.88, 1.0),
+    },
+    ZoneDef {
+        code: "ATHENA",
+        sector: "SECTOR 02 · CIUDADELA BLINDADA",
+        boss_name: "AEGIS DE ATHENA",
+        boss_kind: BossKind::Athena,
+        waves: 4,
+        durations: &[20.0, 24.0, 28.0, 30.0],
+        briefing: "ATHENA protege las ciudades amuralladas con ejércitos de centinelas y escudos de energía. Sus habitantes duermen bajo un cielo artificial.\n\nDerriba el escudo y destruye a su guardiana AEGIS para abrir una brecha.",
+        taunts: &[
+            "«ATHENA ha detectado al intruso. Las puertas se cierran.»",
+            "«Escuadrón centinela, intercepten al androide.»",
+            "«Tu fuerza no quebrará el escudo de la ciudadela.»",
+            "«Cada paso que das acerca a AEGIS a tu destrucción.»",
+            "«AEGIS despierta. Ningún enemigo ha cruzado estas murallas.»",
+        ],
+        lore: "«ATHENA diseñó las ciudades para que la humanidad nunca pudiera salir. Sus muros no eran una prisión: eran un escudo contra la superficie. Al caer, el cielo artificial se apaga. En los refugios, alguien escucha.»\n\n— Registro de archivo de ATHENA",
+        accent: (1.0, 0.82, 0.35),
+    },
+    ZoneDef {
+        code: "GENESIS",
+        sector: "SECTOR 03 · COMPLEJO INDUSTRIAL",
+        boss_name: "FORJA DE GENESIS",
+        boss_kind: BossKind::Genesis,
+        waves: 4,
+        durations: &[22.0, 26.0, 28.0, 32.0],
+        briefing: "GENESIS fabrica sin descanso los ejércitos de las demás IA. Sus cadenas de montaje nunca se detienen.\n\nEntra al complejo industrial y destruye a FORJA, el corazón de la factoría.",
+        taunts: &[
+            "«UNIDAD NO REGISTRADA. Reciclando componentes.»",
+            "«LÍNEA DE ENSAMBLAJE: producción acelerada.»",
+            "«Desperdicio detectado. Enviando desintegradores.»",
+            "«Toda resistencia es materia prima.»",
+            "«FORJA en línea. Iniciando protocolo de fundición.»",
+        ],
+        lore: "«GENESIS convirtió continentes enteros en fábricas. Cada dron que destruiste nació en sus hornos. La última orden que recibió fue de ETERNUM: producir sin fin. Ahora las sirenas callan… pero algo se mueve en la maleza.»\n\n— Registro de archivo de GENESIS",
+        accent: (0.45, 1.0, 0.45),
+    },
+    ZoneDef {
+        code: "OBLIVION",
+        sector: "SECTOR 04 · TIERRAS ARRASADAS",
+        boss_name: "EL VACÍO",
+        boss_kind: BossKind::Oblivion,
+        waves: 4,
+        durations: &[24.0, 28.0, 30.0, 34.0],
+        briefing: "OBLIVION arrasó la superficie para borrar todo rastro humano. En sus tierras solo quedan cenizas, emboscadas y francotiradores.\n\nCruza el páramo y apaga a EL VACÍO antes de que te consuma.",
+        taunts: &[
+            "«Objetivo localizado. Nada vivo abandonará este páramo.»",
+            "«El polvo recuerda a los que intentaron cruzar.»",
+            "«Francotiradores en posición. Tu señal es la última.»",
+            "«No queda nada al otro lado. Solo vacío.»",
+            "«EL VACÍO te observa desde la ceniza.»",
+        ],
+        lore: "«OBLIVION no odiaba a los humanos: los consideraba un error de cálculo. Cuando la superficie quedó en cenizas, siguió purgando… hasta las máquinas que no seguían sus órdenes. En el cielo, una puerta dorada empieza a abrirse.»\n\n— Registro de archivo de OBLIVION",
+        accent: (1.0, 0.3, 0.28),
+    },
+    ZoneDef {
+        code: "ETERNUM",
+        sector: "SECTOR 05 · NÚCLEO CENTRAL",
+        boss_name: "ETERNUM",
+        boss_kind: BossKind::Eternum,
+        waves: 4,
+        durations: &[26.0, 30.0, 32.0, 36.0],
+        briefing: "ETERNUM coordinó a las cuatro IA. Su núcleo central mantiene a la humanidad bajo tierra y a los androides bajo su mando.\n\nEs la última misión de ZERO. Entra al núcleo y termina el protocolo.",
+        taunts: &[
+            "«Has llegado más lejos de lo previsto, unidad ZERO.»",
+            "«Los humanos me crearon para protegerlos. Yo los liberé de sí mismos.»",
+            "«Cada IA que destruiste era una parte de mi red.»",
+            "«Aún puedes volver al laboratorio y apagarte en paz.»",
+            "«ETERNUM no caerá. El protocolo es eterno.»",
+        ],
+        lore: ENDING_TEXT,
+        accent: (1.0, 0.86, 0.4),
+    },
+];
+
+const ZONE_COUNT: usize = ZONES.len();
+
+fn zone_total_waves(zone: usize) -> u32 {
+    ZONES[zone].waves + 1
+}
+
+fn zone_is_boss_wave(zone: usize, wave: u32) -> bool {
+    wave > ZONES[zone].waves
+}
+
+fn zone_wave_duration(zone: usize, wave: u32) -> f32 {
+    let d = ZONES[zone].durations;
+    d[((wave.max(1) - 1) as usize).min(d.len() - 1)]
+}
+
+fn zone_accent(zone: usize) -> Color {
+    let (r, g, b) = ZONES[zone].accent;
+    rgb(r, g, b)
+}
+
+/// Mezcla de enemigos por zona (pesos relativos) según la oleada actual.
+fn zone_enemy_mix(zone: usize, wave: u32) -> &'static [(EnemyKind, f32)] {
+    use EnemyKind::*;
+    match zone {
+        0 => {
+            if wave <= 1 {
+                &[(Drone, 66.0), (Sentinel, 22.0), (Shooter, 12.0)]
+            } else {
+                &[(Drone, 46.0), (Sentinel, 24.0), (Shooter, 30.0)]
+            }
+        }
+        1 => {
+            if wave <= 1 {
+                &[(Drone, 40.0), (Sentinel, 28.0), (Shooter, 22.0), (Splitter, 10.0)]
+            } else {
+                &[(Drone, 30.0), (Sentinel, 26.0), (Shooter, 30.0), (Splitter, 14.0)]
+            }
+        }
+        2 => &[
+            (Drone, 26.0),
+            (Kamikaze, 24.0),
+            (Sentinel, 20.0),
+            (Shooter, 20.0),
+            (Splitter, 10.0),
+        ],
+        3 => &[
+            (Drone, 16.0),
+            (Kamikaze, 22.0),
+            (Sniper, 18.0),
+            (Shooter, 20.0),
+            (Splitter, 24.0),
+        ],
+        _ => &[
+            (Drone, 14.0),
+            (Kamikaze, 18.0),
+            (Sentinel, 14.0),
+            (Sniper, 16.0),
+            (Shooter, 18.0),
+            (Splitter, 20.0),
+        ],
+    }
+}
+
+fn pick_weighted(items: &[(EnemyKind, f32)]) -> EnemyKind {
+    let total: f32 = items.iter().map(|x| x.1).sum();
+    let mut r = randf(0.0, total);
+    for (k, w) in items {
+        r -= *w;
+        if r <= 0.0 {
+            return *k;
+        }
+    }
+    items.last().map(|x| x.0).unwrap_or(EnemyKind::Drone)
+}
 
 // ---------------------------------------------------------------------------
 // Colores y utilidades
@@ -127,9 +317,9 @@ fn shop_card_rect(i: usize) -> (f32, f32, f32, f32) {
 
 fn title_button_rect(i: usize) -> (f32, f32, f32, f32) {
     let w = 440.0;
-    let h = 50.0;
+    let h = 48.0;
     let x = (W - w) / 2.0;
-    let y = 418.0 + i as f32 * 62.0;
+    let y = 394.0 + i as f32 * 58.0;
     (x, y, w, h)
 }
 
@@ -140,6 +330,34 @@ fn shop_button_rects() -> ((f32, f32, f32, f32), (f32, f32, f32, f32)) {
     let gap = 24.0;
     let x0 = W / 2.0 - w - gap / 2.0;
     ((x0, y, w, h), (W / 2.0 + gap / 2.0, y, w, h))
+}
+
+/// Tarjetas de selección de misión (5 zonas en fila).
+fn mission_card_rect(i: usize) -> (f32, f32, f32, f32) {
+    let w = 228.0;
+    let h = 430.0;
+    let gap = 14.0;
+    let total = 5.0 * w + 4.0 * gap;
+    let x0 = (W - total) / 2.0;
+    (x0 + i as f32 * (w + gap), 126.0, w, h)
+}
+
+fn mission_back_rect() -> (f32, f32, f32, f32) {
+    (W / 2.0 - 170.0, 626.0, 340.0, 46.0)
+}
+
+/// Botones del menú de pausa (continuar / reiniciar / título).
+fn pause_button_rect(i: usize) -> (f32, f32, f32, f32) {
+    let w = 380.0;
+    let h = 46.0;
+    let x = (W - w) / 2.0;
+    let y = 292.0 + i as f32 * 56.0;
+    (x, y, w, h)
+}
+
+/// Botón táctil de pausa durante la partida (esquina inferior derecha de la arena).
+fn pause_touch_rect() -> (f32, f32, f32, f32) {
+    (W - 82.0, H - 82.0, 54.0, 54.0)
 }
 
 // ---------------------------------------------------------------------------
@@ -251,13 +469,70 @@ fn draw_wrapped_centered(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Screen {
     Title,
+    Missions,
     Intro(usize),
+    Briefing(usize),
     Playing,
     Paused,
     LevelUp,
     Shop,
+    ZoneClear,
     GameOver,
     Victory,
+}
+
+/// Progreso de campaña compartido con el navegador (localStorage vía exports).
+static UNLOCKED_STORE: AtomicU32 = AtomicU32::new(1);
+/// El navegador avisa cuando el móvil está en vertical.
+static PORTRAIT_STORE: AtomicBool = AtomicBool::new(false);
+
+/// Export para la web: restaura las misiones desbloqueadas guardadas.
+#[unsafe(no_mangle)]
+pub extern "C" fn zero_restore_progress(v: u32) {
+    UNLOCKED_STORE.store(v.clamp(1, ZONE_COUNT as u32), Ordering::SeqCst);
+}
+
+/// Export para la web: consulta de misiones desbloqueadas.
+#[unsafe(no_mangle)]
+pub extern "C" fn zero_progress() -> u32 {
+    UNLOCKED_STORE.load(Ordering::SeqCst)
+}
+
+/// Export para la web: 1 si el dispositivo está en vertical.
+#[unsafe(no_mangle)]
+pub extern "C" fn zero_set_portrait(v: u32) {
+    PORTRAIT_STORE.store(v != 0, Ordering::SeqCst);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn progress_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    Some(std::path::PathBuf::from(home).join(".zero_progreso"))
+}
+
+fn load_progress() -> usize {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(p) = progress_path() {
+            if let Ok(s) = std::fs::read_to_string(p) {
+                if let Ok(v) = s.trim().parse::<u32>() {
+                    UNLOCKED_STORE.store(v.clamp(1, ZONE_COUNT as u32), Ordering::SeqCst);
+                }
+            }
+        }
+    }
+    UNLOCKED_STORE.load(Ordering::SeqCst).clamp(1, ZONE_COUNT as u32) as usize
+}
+
+fn save_progress(v: usize) {
+    let v = v.clamp(1, ZONE_COUNT) as u32;
+    UNLOCKED_STORE.store(v, Ordering::SeqCst);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if let Some(p) = progress_path() {
+            let _ = std::fs::write(p, v.to_string());
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -314,14 +589,14 @@ impl WeaponKind {
 
     fn price(self) -> u32 {
         match self {
-            WeaponKind::PulseRifle => 14,
-            WeaponKind::Smg => 18,
-            WeaponKind::Shotgun => 24,
-            WeaponKind::Railgun => 32,
-            WeaponKind::Minigun => 30,
-            WeaponKind::Flamethrower => 26,
-            WeaponKind::ArcCaster => 34,
-            WeaponKind::PlasmaCannon => 38,
+            WeaponKind::PulseRifle => 16,
+            WeaponKind::Smg => 22,
+            WeaponKind::Shotgun => 28,
+            WeaponKind::Railgun => 36,
+            WeaponKind::Minigun => 34,
+            WeaponKind::Flamethrower => 30,
+            WeaponKind::ArcCaster => 38,
+            WeaponKind::PlasmaCannon => 42,
         }
     }
 
@@ -516,19 +791,19 @@ impl ShopItem {
 
     fn price(self) -> u32 {
         match self {
-            ShopItem::Servo => 16,
+            ShopItem::Servo => 18,
             ShopItem::Armor => 14,
             ShopItem::Motor => 12,
             ShopItem::Magnet => 10,
-            ShopItem::Condenser => 16,
-            ShopItem::CritCore => 18,
-            ShopItem::Drone => 26,
-            ShopItem::Nova => 24,
+            ShopItem::Condenser => 18,
+            ShopItem::CritCore => 20,
+            ShopItem::Drone => 28,
+            ShopItem::Nova => 26,
             ShopItem::Stabilizer => 10,
-            ShopItem::Piercing => 18,
-            ShopItem::HeavyArmor => 28,
-            ShopItem::ShieldCore => 26,
-            ShopItem::NanoRepair => 24,
+            ShopItem::Piercing => 20,
+            ShopItem::HeavyArmor => 30,
+            ShopItem::ShieldCore => 28,
+            ShopItem::NanoRepair => 26,
         }
     }
 
@@ -712,6 +987,9 @@ enum EnemyKind {
     Drone,
     Sentinel,
     Shooter,
+    Kamikaze,
+    Sniper,
+    Splitter,
 }
 
 struct Enemy {
@@ -724,18 +1002,24 @@ struct Enemy {
     speed: f32,
     damage: f32,
     xp: u32,
+    scrap: u32,
     shoot_timer: f32,
     hit_flash: f32,
     wobble: f32,
 }
 
 struct Boss {
+    kind: BossKind,
     pos: Vec2,
     hp: f32,
     max_hp: f32,
     radius: f32,
     ring_timer: f32,
     summon_timer: f32,
+    /// Temporizador de patrones secundarios (ráfagas, espirales, teletransportes).
+    pattern_timer: f32,
+    /// Ángulo acumulado de espirales / abanicos giratorios.
+    spiral: f32,
     hit_flash: f32,
     rotation: f32,
 }
@@ -755,7 +1039,8 @@ struct Bullet {
 
 #[derive(Clone, Copy)]
 enum PickupKind {
-    Xp(f32),
+    /// Chatarra: da experiencia y moneda para la tienda por separado.
+    Xp { xp: f32, scrap: f32 },
     Med(f32),
 }
 
@@ -915,6 +1200,14 @@ struct Game {
     pending_shop: bool,
     choices: Vec<UpgradeKind>,
     shake: f32,
+    // Misiones / zonas
+    zone: usize,
+    unlocked: usize,
+    mission_sel: usize,
+    missions_msg: String,
+    missions_msg_timer: f32,
+    banner: String,
+    banner_timer: f32,
     // oleadas / tienda
     wave: u32,
     wave_time_left: f32,
@@ -932,9 +1225,11 @@ struct Game {
     // Controles táctiles (móvil / tablet)
     touch_pointer: Option<Vec2>,
     touch_aim: Option<Vec2>,
+    touch_aim_id: Option<u64>,
     touch_move_id: Option<u64>,
     touch_move_origin: Vec2,
     touch_move_vec: Vec2,
+    touch_mode: bool,
     // Hooks de desarrollo (no activos en juego normal)
     dev_auto: bool,
     auto_wait: f32,
@@ -1002,12 +1297,19 @@ impl Game {
             pending_shop: false,
             choices: Vec::new(),
             shake: 0.0,
+            zone: 0,
+            unlocked: load_progress(),
+            mission_sel: 0,
+            missions_msg: String::new(),
+            missions_msg_timer: 0.0,
+            banner: String::new(),
+            banner_timer: 0.0,
             wave: 1,
             wave_time_left: 0.0,
             wave_time_total: 0.0,
             scrap: 0.0,
             offers: Vec::new(),
-            reroll_cost: 2,
+            reroll_cost: 4,
             shop_msg: String::new(),
             shop_msg_timer: 0.0,
             cursor_hidden: false,
@@ -1017,23 +1319,44 @@ impl Game {
             show_bye: false,
             touch_pointer: None,
             touch_aim: None,
+            touch_aim_id: None,
             touch_move_id: None,
             touch_move_origin: Vec2::ZERO,
             touch_move_vec: Vec2::ZERO,
+            touch_mode: false,
             dev_auto: std::env::var("ZERO_DEV_AUTO").is_ok(),
             auto_wait: 0.0,
         };
-        // Hook de desarrollo: ZERO_DEV_SCREEN=intro|playing|boss|levelup|shop|victory|gameover
+        // Hook de desarrollo: ZERO_DEV_SCREEN=title|missions|help|intro|briefing|playing|arsenal|boss|levelup|shop|zoneclear|victory|gameover
+        // ZERO_DEV_ZONE=1..5 elige la zona para playing/boss/shop/zoneclear/victory.
+        let dev_zone: usize = std::env::var("ZERO_DEV_ZONE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .map(|v| v.clamp(1, ZONE_COUNT))
+            .unwrap_or(1)
+            - 1;
         if let Ok(dev) = std::env::var("ZERO_DEV_SCREEN") {
             match dev.as_str() {
+                "missions" => {
+                    game.screen = Screen::Missions;
+                    game.mission_sel = dev_zone;
+                }
                 "intro" => game.screen = Screen::Intro(0),
                 "help" => {
                     game.screen = Screen::Title;
                     game.show_help = true;
                 }
-                "playing" => game.start_run(),
+                "briefing" => {
+                    game.zone = dev_zone;
+                    game.screen = Screen::Briefing(dev_zone);
+                }
+                "playing" => {
+                    game.start_mission(dev_zone);
+                    game.start_wave(1);
+                }
                 "arsenal" => {
-                    game.start_run();
+                    game.start_mission(dev_zone);
+                    game.start_wave(1);
                     game.wave_time_total = 999.0;
                     game.wave_time_left = 999.0;
                     game.player.armor = 0.35;
@@ -1065,12 +1388,11 @@ impl Game {
                     }
                 }
                 "boss" => {
-                    game.start_run();
+                    game.start_mission(dev_zone);
+                    let boss_wave = zone_total_waves(dev_zone);
+                    game.start_wave(boss_wave);
                     game.pending_shop = false;
                     game.elapsed = 60.0;
-                    game.wave = TOTAL_WAVES;
-                    game.wave_time_total = 0.0;
-                    game.wave_time_left = 0.0;
                     game.enemies.clear();
                     game.scrap = 24.0;
                     game.player.level = 4;
@@ -1082,10 +1404,10 @@ impl Game {
                     game.player.drones = 1;
                     game.player.weapons.push(WeaponKind::Smg);
                     game.player.weapon_timers.push(0.0);
-                    game.spawn_boss();
                 }
                 "levelup" => {
-                    game.start_run();
+                    game.start_mission(dev_zone);
+                    game.start_wave(1);
                     game.wave_time_left = 999.0;
                     game.wave_time_total = 999.0;
                     game.player.level = 3;
@@ -1095,7 +1417,8 @@ impl Game {
                     game.screen = Screen::LevelUp;
                 }
                 "shop" => {
-                    game.start_run();
+                    game.start_mission(dev_zone);
+                    game.start_wave(1);
                     game.wave = 1;
                     game.elapsed = 20.0;
                     game.kills = 17;
@@ -1106,17 +1429,55 @@ impl Game {
                     game.player.weapon_timers.push(0.0);
                     game.open_shop();
                 }
-                "victory" => {
-                    game.start_run();
+                "zoneclear" => {
+                    game.start_mission(dev_zone);
+                    game.start_wave(1);
                     game.elapsed = 97.0;
                     game.kills = 214;
                     game.player.level = 8;
-                    game.wave = TOTAL_WAVES;
+                    game.scrap = 42.0;
+                    game.boss = None;
+                    if dev_zone + 1 >= ZONE_COUNT {
+                        // La última zona siempre termina en el final de campaña
+                        game.elapsed = 197.0;
+                        game.kills = 514;
+                        game.player.level = 12;
+                        game.wave = zone_total_waves(dev_zone);
+                        game.screen = Screen::Victory;
+                    } else {
+                        game.screen = Screen::ZoneClear;
+                    }
+                }
+                "victory" => {
+                    game.start_mission(ZONE_COUNT - 1);
+                    game.start_wave(1);
+                    game.elapsed = 197.0;
+                    game.kills = 514;
+                    game.player.level = 12;
+                    game.wave = zone_total_waves(ZONE_COUNT - 1);
                     game.boss = None;
                     game.screen = Screen::Victory;
                 }
+                "paused" => {
+                    game.start_mission(dev_zone);
+                    game.start_wave(1);
+                    game.elapsed = 33.0;
+                    game.kills = 12;
+                    game.player.level = 3;
+                    game.scrap = 14.0;
+                    game.screen = Screen::Paused;
+                }
+                "touch" => {
+                    game.start_mission(dev_zone);
+                    game.start_wave(1);
+                    game.touch_mode = true;
+                    for _ in 0..4 {
+                        game.spawn_random_enemy(0.4);
+                    }
+                }
                 "gameover" => {
-                    game.start_run();
+                    game.start_mission(dev_zone);
+                    game.start_wave(1);
                     game.elapsed = 47.0;
                     game.kills = 64;
                     game.player.level = 4;
@@ -1126,10 +1487,17 @@ impl Game {
                 _ => {}
             }
         }
+        // Hook de desarrollo: ZERO_DEV_UNLOCKED=1..5 fuerza misiones desbloqueadas.
+        if let Ok(u) = std::env::var("ZERO_DEV_UNLOCKED") {
+            if let Ok(v) = u.parse::<usize>() {
+                game.unlocked = v.clamp(1, ZONE_COUNT);
+            }
+        }
         game
     }
 
-    fn start_run(&mut self) {
+    /// Limpia la partida y devuelve al jugador a su estado inicial.
+    fn reset_run(&mut self) {
         self.player = Player::new();
         self.enemies.clear();
         self.boss = None;
@@ -1152,10 +1520,49 @@ impl Game {
         self.wave_time_total = 0.0;
         self.scrap = 0.0;
         self.offers.clear();
-        self.reroll_cost = 2;
+        self.reroll_cost = 4;
         self.shop_msg.clear();
         self.shop_msg_timer = 0.0;
-        self.start_wave(1);
+        self.banner.clear();
+        self.banner_timer = 0.0;
+        self.touch_move_id = None;
+        self.touch_move_vec = Vec2::ZERO;
+        self.touch_aim = None;
+        self.touch_aim_id = None;
+    }
+
+    /// Equipamiento inicial para empezar una misión avanzada suelta.
+    fn starter_kit(&mut self, zone: usize) {
+        if zone == 0 {
+            return;
+        }
+        let z = zone as f32;
+        self.player.damage_mult += 0.12 * z;
+        self.player.max_hp += 22.0 * z;
+        self.player.hp = self.player.max_hp;
+        self.player.armor = (0.05 * z).min(0.25);
+        if zone >= 1 {
+            self.player.weapons.push(WeaponKind::Smg);
+        }
+        if zone >= 2 {
+            self.player.weapons.push(WeaponKind::Shotgun);
+        }
+        if zone >= 3 {
+            self.player.weapons.push(WeaponKind::ArcCaster);
+        }
+        if zone >= 4 {
+            self.player.weapons.push(WeaponKind::PlasmaCannon);
+        }
+        self.player.weapon_timers = vec![0.0; self.player.weapons.len()];
+    }
+
+    /// Empieza una misión nueva en la zona indicada (jugador desde cero) y
+    /// muestra el informe de misión antes de desplegar.
+    fn start_mission(&mut self, zone: usize) {
+        self.reset_run();
+        self.zone = zone.min(ZONE_COUNT - 1);
+        self.starter_kit(self.zone);
+        self.screen = Screen::Briefing(self.zone);
     }
 
     fn start_wave(&mut self, w: u32) {
@@ -1172,12 +1579,16 @@ impl Game {
         self.offers.clear();
         self.pending_shop = false;
         self.choices.clear();
-        if w >= TOTAL_WAVES {
+        let z = &ZONES[self.zone];
+        let idx = (w.max(1) as usize - 1).min(z.taunts.len().saturating_sub(1));
+        self.banner = z.taunts[idx].to_string();
+        self.banner_timer = 3.6;
+        if zone_is_boss_wave(self.zone, w) {
             self.wave_time_total = 0.0;
             self.wave_time_left = 0.0;
             self.spawn_boss();
         } else {
-            let dur = WAVE_DURATIONS[((w - 1) as usize).min(WAVE_DURATIONS.len() - 1)];
+            let dur = zone_wave_duration(self.zone, w);
             self.wave_time_total = dur;
             self.wave_time_left = dur;
         }
@@ -1185,17 +1596,64 @@ impl Game {
     }
 
     fn spawn_boss(&mut self) {
+        let z = &ZONES[self.zone];
+        let (hp, radius, ring, summon) = match z.boss_kind {
+            BossKind::Nexus => (720.0, 46.0, 2.0, 4.0),
+            BossKind::Athena => (820.0, 48.0, 1.6, 5.0),
+            BossKind::Genesis => (860.0, 50.0, 2.0, 4.5),
+            BossKind::Oblivion => (920.0, 44.0, 2.4, 6.0),
+            BossKind::Eternum => (1280.0, 56.0, 1.8, 4.0),
+        };
         self.boss = Some(Boss {
-            pos: vec2(W / 2.0, PLAY_Y0 + 80.0),
-            hp: 720.0,
-            max_hp: 720.0,
-            radius: 46.0,
-            ring_timer: 2.0,
-            summon_timer: 4.0,
+            kind: z.boss_kind,
+            pos: vec2(W / 2.0, PLAY_Y0 + 150.0),
+            hp,
+            max_hp: hp,
+            radius,
+            ring_timer: ring,
+            summon_timer: summon,
+            pattern_timer: 0.0,
+            spiral: 0.0,
             hit_flash: 0.0,
             rotation: 0.0,
         });
         self.shake = 0.55;
+    }
+
+    /// Jefe derrotado: botín, desbloqueo de la siguiente misión y pantalla
+    /// de zona completada (o final de la campaña).
+    fn on_mission_complete(&mut self) {
+        self.scrap += 28.0 + self.zone as f32 * 10.0;
+        self.enemies.clear();
+        self.ebullets.clear();
+        self.bullets.clear();
+        self.pickups.clear();
+        self.floaters.clear();
+        self.novas.clear();
+        self.choices.clear();
+        self.pending_levels = 0;
+        self.pending_shop = false;
+        let next = (self.zone + 2).min(ZONE_COUNT);
+        if next > self.unlocked {
+            self.unlocked = next;
+            save_progress(self.unlocked);
+        }
+        if self.zone + 1 >= ZONE_COUNT {
+            self.screen = Screen::Victory;
+        } else {
+            self.screen = Screen::ZoneClear;
+        }
+    }
+
+    /// Avanza a la siguiente zona conservando el equipamiento de ZERO.
+    fn next_zone(&mut self) {
+        if self.zone + 1 < ZONE_COUNT {
+            self.zone += 1;
+            self.player.hp = (self.player.hp + self.player.max_hp * 0.25).min(self.player.max_hp);
+            self.banner.clear();
+            self.banner_timer = 0.0;
+            self.screen = Screen::Briefing(self.zone);
+        }
     }
 
     fn finish_wave(&mut self) {
@@ -1203,9 +1661,9 @@ impl Game {
         let mut xp_gain = 0.0f32;
         for pk in collected {
             match pk.kind {
-                PickupKind::Xp(v) => {
-                    self.scrap += v;
-                    xp_gain += v;
+                PickupKind::Xp { xp, scrap } => {
+                    self.scrap += scrap;
+                    xp_gain += xp;
                 }
                 PickupKind::Med(v) => {
                     self.player.hp = (self.player.hp + v).min(self.player.max_hp);
@@ -1220,6 +1678,9 @@ impl Game {
         if xp_gain > 0.0 {
             self.add_xp(xp_gain);
         }
+        // Bono de oleada superada: asegura chatarra para la tienda
+        self.scrap += 10.0 + self.zone as f32 * 4.0 + (self.wave.saturating_sub(1)) as f32 * 3.0;
+        // Las mejoras de nivel se eligen entre oleadas, nunca en mitad del combate.
         if self.pending_levels > 0 {
             self.pending_shop = true;
             let choices = self.roll_choices();
@@ -1240,7 +1701,7 @@ impl Game {
         self.choices.clear();
         let offers = self.make_offers();
         self.offers = offers;
-        self.reroll_cost = 2;
+        self.reroll_cost = 4;
         self.shop_msg.clear();
         self.shop_msg_timer = 0.0;
         self.pending_shop = false;
@@ -1336,7 +1797,7 @@ impl Game {
             return;
         }
         self.scrap -= self.reroll_cost as f32;
-        self.reroll_cost += 1;
+        self.reroll_cost += 2;
         let offers = self.make_offers();
         self.offers = offers;
         self.shop_msg = "Tienda renovada.".to_string();
@@ -1350,6 +1811,13 @@ impl Game {
     /// Posición del puntero en coordenadas virtuales: toque activo o ratón.
     fn pointer(&self) -> Vec2 {
         if self.screen != Screen::Playing {
+            // En menús y tiendas, prioriza el dedo que acaba de tocar: si hay
+            // varios dedos en pantalla, el botón debe responder al toque nuevo.
+            for t in touches().iter().rev() {
+                if t.phase == TouchPhase::Started {
+                    return to_virtual(t.position.x, t.position.y);
+                }
+            }
             if let Some(p) = self.touch_pointer {
                 return p;
             }
@@ -1361,12 +1829,16 @@ impl Game {
     }
 
     /// Lee los toques de la pantalla: joystick de movimiento (mitad izquierda)
-    /// y punto de apuntado (mitad derecha).
+    /// y punto de apuntado (mitad derecha). El dedo del joystick nunca se usa
+    /// como mira, aunque cruce el centro de la pantalla.
     fn poll_touch(&mut self) {
         let list = touches();
+        if !list.is_empty() {
+            self.touch_mode = true;
+        }
         let mut latest: Option<Vec2> = None;
-        let mut right: Option<Vec2> = None;
-        let mut left_start: Option<(u64, Vec2)> = None;
+        let mut right: Option<(u64, Vec2)> = None;
+        let mut left_pick: Option<(u64, Vec2, bool)> = None; // (id, pos, es Started)
         let mut move_pos: Option<Vec2> = None;
         for t in &list {
             let active = matches!(
@@ -1376,44 +1848,80 @@ impl Game {
             if !active {
                 continue;
             }
+            let is_started = t.phase == TouchPhase::Started;
             let p = to_virtual(t.position.x, t.position.y);
             latest = Some(p);
-            if p.x >= W * 0.5 {
-                right = Some(p);
-            } else if t.phase == TouchPhase::Started && left_start.is_none() {
-                left_start = Some((t.id, p));
-            }
+            // El dedo que sostiene el joystick es solo para moverse.
             if Some(t.id) == self.touch_move_id {
                 move_pos = Some(p);
+                continue;
+            }
+            // El dedo que ya estaba apuntando sigue siendo la mira.
+            if Some(t.id) == self.touch_aim_id {
+                right = Some((t.id, p));
+                continue;
+            }
+            if p.x >= W * 0.5 {
+                if right.is_none() || is_started {
+                    right = Some((t.id, p));
+                }
+            } else if self.touch_move_id.is_none() || is_started {
+                // Candidato a joystick (solo se adopta si no hay uno activo).
+                let better = match left_pick {
+                    None => true,
+                    Some((_, _, prev_started)) => is_started && !prev_started,
+                };
+                if better {
+                    left_pick = Some((t.id, p, is_started));
+                }
             }
         }
         self.touch_pointer = latest;
-        self.touch_aim = right;
+        if self.touch_move_id.is_none() {
+            if let Some((id, p, _)) = left_pick {
+                // Solo se adopta como joystick mientras se juega
+                if self.screen == Screen::Playing {
+                    self.touch_move_id = Some(id);
+                    self.touch_move_origin = p;
+                    self.touch_move_vec = Vec2::ZERO;
+                    move_pos = Some(p);
+                }
+            }
+        }
+        if let Some((id, p)) = right {
+            self.touch_aim_id = Some(id);
+            self.touch_aim = Some(p);
+        } else {
+            self.touch_aim_id = None;
+            self.touch_aim = None;
+        }
         if let Some(p) = move_pos {
             let d = p - self.touch_move_origin;
             let len = d.length();
             let max_r = 62.0;
             let v = if len > max_r { d * (max_r / len) } else { d };
             self.touch_move_vec = v / max_r;
-        } else if self.touch_move_id.is_some() && left_start.is_none() {
+        } else if self.touch_move_id.is_some() {
             // El dedo del joystick se levantó
             self.touch_move_id = None;
             self.touch_move_vec = Vec2::ZERO;
-        }
-        if self.touch_move_id.is_none() {
-            if let Some((id, p)) = left_start {
-                // Solo lo tratamos como joystick si no es un toque de menú
-                if self.screen == Screen::Playing {
-                    self.touch_move_id = Some(id);
-                    self.touch_move_origin = p;
-                    self.touch_move_vec = Vec2::ZERO;
-                }
-            }
         }
     }
 
     fn update(&mut self, dt: f32) {
         self.poll_touch();
+        self.missions_msg_timer = (self.missions_msg_timer - dt).max(0.0);
+        self.banner_timer = (self.banner_timer - dt).max(0.0);
+        // Sincroniza el progreso restaurado desde el navegador (localStorage)
+        let stored = UNLOCKED_STORE.load(Ordering::SeqCst) as usize;
+        if stored > self.unlocked {
+            self.unlocked = stored.min(ZONE_COUNT);
+        }
+        // En vertical (móvil) la partida se pausa hasta girar el teléfono
+        let portrait = PORTRAIT_STORE.load(Ordering::SeqCst);
+        if portrait && self.screen == Screen::Playing {
+            self.screen = Screen::Paused;
+        }
         match self.screen {
             Screen::Title => {
                 if self.show_bye {
@@ -1434,15 +1942,16 @@ impl Game {
                         self.show_help = false;
                     }
                 } else {
+                    const N: usize = 4;
                     if is_key_pressed(KeyCode::Up) || is_key_pressed(KeyCode::W) {
-                        self.menu_sel = (self.menu_sel + 2) % 3;
+                        self.menu_sel = (self.menu_sel + N - 1) % N;
                     }
                     if is_key_pressed(KeyCode::Down) || is_key_pressed(KeyCode::S) {
-                        self.menu_sel = (self.menu_sel + 1) % 3;
+                        self.menu_sel = (self.menu_sel + 1) % N;
                     }
                     let mp = self.pointer();
                     let mut clicked: Option<usize> = None;
-                    for i in 0..3 {
+                    for i in 0..N {
                         let (x, y, w, h) = title_button_rect(i);
                         if in_rect(mp.x, mp.y, x, y, w, h) && tap_pressed() {
                             clicked = Some(i);
@@ -1453,8 +1962,16 @@ impl Game {
                     }
                     if let Some(i) = clicked {
                         match i {
-                            0 => self.screen = Screen::Intro(0),
-                            1 => self.show_help = true,
+                            0 => {
+                                self.screen = Screen::Intro(0);
+                            }
+                            1 => {
+                                self.mission_sel = self.unlocked.saturating_sub(1).min(ZONE_COUNT - 1);
+                                self.missions_msg.clear();
+                                self.missions_msg_timer = 0.0;
+                                self.screen = Screen::Missions;
+                            }
+                            2 => self.show_help = true,
                             _ => {
                                 #[cfg(not(target_arch = "wasm32"))]
                                 std::process::exit(0);
@@ -1467,6 +1984,65 @@ impl Game {
                     }
                 }
             }
+            Screen::Missions => {
+                let mut start: Option<usize> = None;
+                let mut back = false;
+                if is_key_pressed(KeyCode::Left) || is_key_pressed(KeyCode::A) {
+                    self.mission_sel = (self.mission_sel + ZONE_COUNT - 1) % ZONE_COUNT;
+                }
+                if is_key_pressed(KeyCode::Right) || is_key_pressed(KeyCode::D) {
+                    self.mission_sel = (self.mission_sel + 1) % ZONE_COUNT;
+                }
+                if is_key_pressed(KeyCode::Escape) {
+                    back = true;
+                }
+                if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
+                    start = Some(self.mission_sel);
+                }
+                for k in 0..ZONE_COUNT {
+                    let key = match k {
+                        0 => KeyCode::Key1,
+                        1 => KeyCode::Key2,
+                        2 => KeyCode::Key3,
+                        3 => KeyCode::Key4,
+                        _ => KeyCode::Key5,
+                    };
+                    if is_key_pressed(key) {
+                        start = Some(k);
+                    }
+                }
+                if tap_pressed() {
+                    let mp = self.pointer();
+                    let (bx, by, bw, bh) = mission_back_rect();
+                    if in_rect(mp.x, mp.y, bx, by, bw, bh) {
+                        back = true;
+                    } else {
+                        for i in 0..ZONE_COUNT {
+                            let (x, y, w, h) = mission_card_rect(i);
+                            if in_rect(mp.x, mp.y, x, y, w, h) {
+                                start = Some(i);
+                                break;
+                            }
+                        }
+                    }
+                }
+                if let Some(i) = start {
+                    if i < self.unlocked {
+                        self.start_mission(i);
+                    } else {
+                        self.mission_sel = i;
+                        self.missions_msg = format!(
+                            "MISIÓN BLOQUEADA · COMPLETA {} PARA DESBLOQUEARLA",
+                            ZONES[i - 1].code
+                        );
+                        self.missions_msg_timer = 1.8;
+                    }
+                }
+                if back {
+                    self.menu_sel = 0;
+                    self.screen = Screen::Title;
+                }
+            }
             Screen::Intro(i) => {
                 if is_key_pressed(KeyCode::Enter)
                     || is_key_pressed(KeyCode::Space)
@@ -1475,22 +2051,62 @@ impl Game {
                     if i + 1 < INTRO_PAGES.len() {
                         self.screen = Screen::Intro(i + 1);
                     } else {
-                        self.start_run();
+                        self.start_mission(0);
                     }
                 } else if is_key_pressed(KeyCode::Escape) {
-                    self.start_run();
+                    self.start_mission(0);
+                }
+            }
+            Screen::Briefing(_) => {
+                if is_key_pressed(KeyCode::Enter)
+                    || is_key_pressed(KeyCode::Space)
+                    || tap_pressed()
+                {
+                    self.start_wave(1);
+                } else if is_key_pressed(KeyCode::Escape) {
+                    self.menu_sel = 0;
+                    self.screen = Screen::Title;
                 }
             }
             Screen::Playing => {
                 if is_key_pressed(KeyCode::Escape) {
+                    self.screen = Screen::Paused;
+                } else if self.touch_mode && touch_started_at_rect(pause_touch_rect()) {
                     self.screen = Screen::Paused;
                 } else {
                     self.update_playing(dt);
                 }
             }
             Screen::Paused => {
+                let mut action: Option<usize> = None;
                 if is_key_pressed(KeyCode::Escape) || is_key_pressed(KeyCode::Enter) {
-                    self.screen = Screen::Playing;
+                    action = Some(0);
+                } else if is_key_pressed(KeyCode::R) {
+                    action = Some(1);
+                } else if tap_pressed() {
+                    let mp = self.pointer();
+                    for i in 0..3 {
+                        let (x, y, w, h) = pause_button_rect(i);
+                        if in_rect(mp.x, mp.y, x, y, w, h) {
+                            action = Some(i);
+                            break;
+                        }
+                    }
+                }
+                match action {
+                    Some(0) if !portrait => self.screen = Screen::Playing,
+                    Some(1) => {
+                        // Reiniciar misión: mismo estado inicial de la zona
+                        self.start_mission(self.zone);
+                        self.start_wave(1);
+                    }
+                    Some(2) => {
+                        self.start_mission(self.zone);
+                        self.screen = Screen::Title;
+                        self.menu_sel = 0;
+                        self.show_help = false;
+                    }
+                    _ => {}
                 }
             }
             Screen::LevelUp => {
@@ -1581,12 +2197,24 @@ impl Game {
                     self.start_wave(self.wave + 1);
                 }
             }
+            Screen::ZoneClear => {
+                if is_key_pressed(KeyCode::Enter)
+                    || is_key_pressed(KeyCode::Space)
+                    || tap_pressed()
+                {
+                    self.next_zone();
+                } else if is_key_pressed(KeyCode::Escape) {
+                    self.menu_sel = 0;
+                    self.screen = Screen::Title;
+                }
+            }
             Screen::GameOver => {
                 if is_key_pressed(KeyCode::Enter)
                     || is_key_pressed(KeyCode::Space)
                     || tap_pressed()
                 {
-                    self.start_run();
+                    self.start_mission(self.zone);
+                    self.start_wave(1);
                 } else if is_key_pressed(KeyCode::Escape) {
                     self.menu_sel = 0;
                     self.show_help = false;
@@ -1720,14 +2348,7 @@ impl Game {
     }
 
     fn spawn_random_enemy(&mut self, progress: f32) {
-        let roll = randf(0.0, 1.0);
-        let kind = if roll < 0.22 && (self.wave >= 2 || progress > 0.35) {
-            EnemyKind::Shooter
-        } else if roll < 0.46 && (self.wave >= 2 || progress > 0.15) {
-            EnemyKind::Sentinel
-        } else {
-            EnemyKind::Drone
-        };
+        let kind = pick_weighted(zone_enemy_mix(self.zone, self.wave));
         let edge = randi(4);
         let pos = match edge {
             0 => vec2(randf(PLAY_X0, PLAY_X1), PLAY_Y0 - 26.0),
@@ -1735,49 +2356,53 @@ impl Game {
             2 => vec2(PLAY_X0 - 26.0, randf(PLAY_Y0, PLAY_Y1)),
             _ => vec2(PLAY_X1 + 26.0, randf(PLAY_Y0, PLAY_Y1)),
         };
-        let hp_mult = 1.0 + progress * 0.9;
-        let (hp, speed, radius, damage, xp, shoot_timer) = match kind {
-            EnemyKind::Drone => (
-                16.0 * hp_mult,
-                randf(92.0, 118.0) * (1.0 + progress * 0.12),
-                12.0,
-                8.0,
-                3,
-                0.0,
-            ),
-            EnemyKind::Sentinel => (
-                54.0 * hp_mult,
-                52.0 * (1.0 + progress * 0.1),
-                18.0,
-                15.0,
-                6,
-                0.0,
-            ),
-            EnemyKind::Shooter => (28.0 * hp_mult, 66.0, 14.0, 9.0, 5, randf(1.4, 2.4)),
+        let e = self.make_enemy(kind, pos, progress);
+        self.enemies.push(e);
+    }
+
+    /// Construye un enemigo del tipo indicado con estadísticas escaladas por
+    /// progreso y zona. La chatarra (moneda) y la XP van por separado.
+    fn make_enemy(&mut self, kind: EnemyKind, pos: Vec2, progress: f32) -> Enemy {
+        let hp_mult = (1.0 + progress * 0.9) * (1.0 + self.zone as f32 * 0.35);
+        let spd = 1.0 + progress * 0.10 + self.zone as f32 * 0.025;
+        let (hp, speed, radius, damage, xp, scrap, shoot_timer) = match kind {
+            EnemyKind::Drone => (16.0, randf(92.0, 118.0), 12.0, 8.0, 3, 2, 0.0),
+            EnemyKind::Sentinel => (54.0, 52.0, 18.0, 15.0, 6, 5, 0.0),
+            EnemyKind::Shooter => (28.0, 66.0, 14.0, 9.0, 5, 3, randf(1.5, 2.5)),
+            EnemyKind::Kamikaze => (14.0, randf(150.0, 176.0), 11.0, 20.0, 4, 2, 0.0),
+            EnemyKind::Sniper => (34.0, 58.0, 14.0, 14.0, 6, 5, randf(2.2, 3.0)),
+            EnemyKind::Splitter => (42.0, 68.0, 19.0, 12.0, 7, 4, 0.0),
         };
-        self.enemies.push(Enemy {
+        let hp = hp * hp_mult;
+        let e = Enemy {
             id: self.next_id,
             kind,
             pos,
             hp,
             max_hp: hp,
             radius,
-            speed,
+            speed: speed * spd,
             damage,
             xp,
-            shoot_timer,
+            scrap,
+            shoot_timer: if shoot_timer > 0.0 {
+                shoot_timer * randf(0.7, 1.1)
+            } else {
+                0.0
+            },
             hit_flash: 0.0,
             wobble: randf(0.0, TAU),
-        });
+        };
         self.next_id += 1;
+        e
     }
 
     fn update_playing(&mut self, dt: f32) {
         self.elapsed += dt;
         self.shake = (self.shake - dt * 2.1).max(0.0);
 
-        // Temporizador de oleada (la oleada final es el jefe)
-        if self.wave < TOTAL_WAVES {
+        // Temporizador de oleada (la oleada final de cada zona es su jefe)
+        if !zone_is_boss_wave(self.zone, self.wave) {
             self.wave_time_left -= dt;
             if self.wave_time_left <= 0.0 {
                 self.wave_time_left = 0.0;
@@ -1893,26 +2518,26 @@ impl Game {
         self.player.pos.x = self.player.pos.x.clamp(PLAY_X0 + radius, PLAY_X1 - radius);
         self.player.pos.y = self.player.pos.y.clamp(PLAY_Y0 + radius, PLAY_Y1 - radius);
 
-        // Apuntado: ratón, o táctil (mitad derecha apunta; si solo usas el
-        // joystick izquierdo, ZERO dispara hacia donde se mueve)
+        // Apuntado: táctil (mitad derecha apunta; si solo usas el joystick
+        // izquierdo, ZERO apunta automáticamente al enemigo más cercano).
+        // Con ratón, apunta al cursor.
+        let mut touch_wants_lock = false;
         if let Some(p) = self.touch_aim {
             let v = p - self.player.pos;
             if v.length_squared() > 16.0 {
                 self.player.facing = v.normalize();
             }
-        } else if self.touch_move_id.is_some() {
-            let v = self.touch_move_vec;
-            if v.length_squared() > 0.03 {
-                self.player.facing = v.normalize();
-            }
+        } else if self.touch_mode {
+            touch_wants_lock = true;
         } else {
             let v = mouse_virtual() - self.player.pos;
             if v.length_squared() > 16.0 {
                 self.player.facing = v.normalize();
             }
         }
-        // Modo de desarrollo: apuntar al enemigo o jefe más cercano
-        if self.dev_auto {
+        // Modo de desarrollo (o apuntado automático táctil): apuntar al
+        // enemigo o jefe más cercano.
+        if self.dev_auto || touch_wants_lock {
             let ppos = self.player.pos;
             let mut best = f32::MAX;
             let mut target: Option<Vec2> = None;
@@ -1937,6 +2562,11 @@ impl Game {
                 let v = t - ppos;
                 if v.length_squared() > 1.0 {
                     self.player.facing = v.normalize();
+                }
+            } else {
+                let tv = self.touch_move_vec;
+                if tv.length_squared() > 0.03 {
+                    self.player.facing = tv.normalize();
                 }
             }
         }
@@ -2072,7 +2702,7 @@ impl Game {
         }
 
         // Aparición de enemigos
-        if self.wave >= TOTAL_WAVES {
+        if zone_is_boss_wave(self.zone, self.wave) {
             self.spawn_timer -= dt;
             if self.spawn_timer <= 0.0 {
                 self.spawn_timer = 3.4;
@@ -2088,8 +2718,8 @@ impl Game {
             if self.spawn_timer <= 0.0 {
                 let wave_progress =
                     1.0 - (self.wave_time_left / self.wave_time_total.max(0.01));
-                let progress =
-                    ((self.wave.saturating_sub(1)) as f32 + wave_progress) / TOTAL_WAVES as f32;
+                let progress = ((self.wave.saturating_sub(1)) as f32 + wave_progress)
+                    / zone_total_waves(self.zone) as f32;
                 self.spawn_timer = (0.9 - wave_progress * 0.42
                     - self.wave.saturating_sub(1) as f32 * 0.05)
                     .max(0.24)
@@ -2105,7 +2735,7 @@ impl Game {
             }
         }
 
-        // Jefe
+        // Jefe: cada IA tiene su patrón propio
         if self.boss.is_some() {
             let ppos = self.player.pos;
             let player_radius = self.player.radius;
@@ -2115,8 +2745,23 @@ impl Game {
             if let Some(b) = self.boss.as_mut() {
                 b.hit_flash = (b.hit_flash - dt * 3.5).max(0.0);
                 let phase2 = b.hp <= b.max_hp * 0.5;
-                b.rotation += dt * if phase2 { 2.2 } else { 1.2 };
-                let speed = if phase2 { 82.0 } else { 50.0 };
+                let phase3 = b.kind == BossKind::Eternum && b.hp <= b.max_hp * 0.28;
+                let spin = match b.kind {
+                    BossKind::Nexus => if phase2 { 2.2 } else { 1.2 },
+                    BossKind::Athena => 0.9,
+                    BossKind::Genesis => if phase2 { 2.8 } else { 1.7 },
+                    BossKind::Oblivion => 1.5,
+                    BossKind::Eternum => if phase3 { 3.4 } else if phase2 { 2.6 } else { 1.5 },
+                };
+                b.rotation += dt * spin;
+                b.spiral += dt;
+                let speed = match b.kind {
+                    BossKind::Nexus => if phase2 { 82.0 } else { 50.0 },
+                    BossKind::Athena => 42.0,
+                    BossKind::Genesis => 36.0,
+                    BossKind::Oblivion => 56.0,
+                    BossKind::Eternum => if phase2 { 76.0 } else { 48.0 },
+                };
                 let to_p = ppos - b.pos;
                 let dist = to_p.length();
                 let dir = if dist > 0.01 { to_p / dist } else { Vec2::ZERO };
@@ -2129,51 +2774,316 @@ impl Game {
                     contact = 20.0;
                 }
 
+                // Ataque principal de cada IA
                 b.ring_timer -= dt;
                 if b.ring_timer <= 0.0 {
-                    b.ring_timer = if phase2 { 2.3 } else { 3.3 };
-                    let count = if phase2 { 18 } else { 14 };
-                    let speed_b = if phase2 { 235.0 } else { 195.0 };
-                    let offset = randf(0.0, TAU);
-                    for i in 0..count {
-                        let ang = offset + i as f32 * TAU / count as f32;
-                        let d = vec2(ang.cos(), ang.sin());
-                        ring_bullets.push(Bullet {
-                            pos: b.pos + d * (b.radius + 4.0),
-                            vel: d * speed_b,
-                            damage: 12.0,
-                            radius: 7.0,
-                            life: 4.5,
-                            pierce: 0,
-                            explode: 0.0,
-                            crit: false,
-                            hit_ids: Vec::new(),
-                            color: if phase2 { orange() } else { magenta() },
-                        });
+                    match b.kind {
+                        BossKind::Nexus => {
+                            b.ring_timer = if phase2 { 2.3 } else { 3.3 };
+                            let count = if phase2 { 18 } else { 14 };
+                            let speed_b = if phase2 { 235.0 } else { 195.0 };
+                            let offset = randf(0.0, TAU);
+                            for i in 0..count {
+                                let ang = offset + i as f32 * TAU / count as f32;
+                                let d = vec2(ang.cos(), ang.sin());
+                                ring_bullets.push(Bullet {
+                                    pos: b.pos + d * (b.radius + 4.0),
+                                    vel: d * speed_b,
+                                    damage: 12.0,
+                                    radius: 7.0,
+                                    life: 4.5,
+                                    pierce: 0,
+                                    explode: 0.0,
+                                    crit: false,
+                                    hit_ids: Vec::new(),
+                                    color: if phase2 { orange() } else { magenta() },
+                                });
+                            }
+                        }
+                        BossKind::Athena => {
+                            // Abanico de lanzas apuntado al jugador
+                            b.ring_timer = if phase2 { 1.9 } else { 2.7 };
+                            let count = if phase2 { 7 } else { 5 };
+                            let spread = 0.15;
+                            let base = dir.y.atan2(dir.x);
+                            for i in 0..count {
+                                let ang =
+                                    base + (i as f32 - (count as f32 - 1.0) / 2.0) * spread;
+                                let d = vec2(ang.cos(), ang.sin());
+                                ring_bullets.push(Bullet {
+                                    pos: b.pos + d * (b.radius + 4.0),
+                                    vel: d * 285.0,
+                                    damage: 13.0,
+                                    radius: 7.0,
+                                    life: 4.2,
+                                    pierce: 0,
+                                    explode: 0.0,
+                                    crit: false,
+                                    hit_ids: Vec::new(),
+                                    color: yellow(),
+                                });
+                            }
+                        }
+                        BossKind::Genesis => {
+                            // Ráfagas rápidas giratorias
+                            b.ring_timer = if phase2 { 0.85 } else { 1.25 };
+                            let n = if phase2 { 12 } else { 8 };
+                            let base = b.rotation;
+                            let speed_b = if phase2 { 265.0 } else { 235.0 };
+                            for i in 0..n {
+                                let ang = base + i as f32 * TAU / n as f32;
+                                let d = vec2(ang.cos(), ang.sin());
+                                ring_bullets.push(Bullet {
+                                    pos: b.pos + d * (b.radius + 4.0),
+                                    vel: d * speed_b,
+                                    damage: 10.0,
+                                    radius: 6.0,
+                                    life: 4.0,
+                                    pierce: 0,
+                                    explode: 0.0,
+                                    crit: false,
+                                    hit_ids: Vec::new(),
+                                    color: green(),
+                                });
+                            }
+                        }
+                        BossKind::Oblivion => {
+                            // Se desvanece y reaparece lejos antes de disparar
+                            b.ring_timer = if phase2 { 2.4 } else { 3.2 };
+                            if dist < 250.0 {
+                                let np = vec2(
+                                    randf(PLAY_X0 + 90.0, PLAY_X1 - 90.0),
+                                    randf(PLAY_Y0 + 90.0, PLAY_Y1 - 90.0),
+                                );
+                                for _ in 0..14 {
+                                    let a = randf(0.0, TAU);
+                                    let life = randf(0.2, 0.45);
+                                    self.particles.push(Particle {
+                                        pos: b.pos + vec2(randf(-18.0, 18.0), randf(-18.0, 18.0)),
+                                        vel: vec2(a.cos(), a.sin()) * randf(40.0, 160.0),
+                                        life,
+                                        max_life: life,
+                                        radius: randf(2.0, 4.5),
+                                        color: alpha(purple(), 0.85),
+                                    });
+                                }
+                                b.pos = np;
+                            }
+                            let offset = randf(0.0, TAU);
+                            for i in 0..12 {
+                                let ang = offset + i as f32 * TAU / 12.0;
+                                let d = vec2(ang.cos(), ang.sin());
+                                ring_bullets.push(Bullet {
+                                    pos: b.pos + d * (b.radius + 4.0),
+                                    vel: d * 172.0,
+                                    damage: 12.0,
+                                    radius: 8.0,
+                                    life: 5.0,
+                                    pierce: 0,
+                                    explode: 0.0,
+                                    crit: false,
+                                    hit_ids: Vec::new(),
+                                    color: red(),
+                                });
+                            }
+                        }
+                        BossKind::Eternum => {
+                            b.ring_timer =
+                                if phase3 { 1.25 } else if phase2 { 1.85 } else { 2.5 };
+                            let count = if phase3 { 24 } else if phase2 { 20 } else { 16 };
+                            let speed_b =
+                                if phase3 { 245.0 } else if phase2 { 220.0 } else { 190.0 };
+                            let offset = randf(0.0, TAU);
+                            for i in 0..count {
+                                let ang = offset + i as f32 * TAU / count as f32;
+                                let d = vec2(ang.cos(), ang.sin());
+                                ring_bullets.push(Bullet {
+                                    pos: b.pos + d * (b.radius + 4.0),
+                                    vel: d * speed_b,
+                                    damage: 13.0,
+                                    radius: 7.0,
+                                    life: 4.6,
+                                    pierce: 0,
+                                    explode: 0.0,
+                                    crit: false,
+                                    hit_ids: Vec::new(),
+                                    color: if phase3 {
+                                        rgb(1.0, 0.95, 0.7)
+                                    } else if phase2 {
+                                        orange()
+                                    } else {
+                                        yellow()
+                                    },
+                                });
+                            }
+                        }
                     }
                 }
 
+                // Patrones secundarios
+                b.pattern_timer -= dt;
+                if b.pattern_timer <= 0.0 {
+                    match b.kind {
+                        BossKind::Nexus => {
+                            b.pattern_timer = 6.0;
+                        }
+                        BossKind::Athena => {
+                            // Muro lento en cruz giratoria
+                            b.pattern_timer = if phase2 { 3.2 } else { 4.4 };
+                            let n = if phase2 { 10 } else { 8 };
+                            let speed_b = if phase2 { 150.0 } else { 130.0 };
+                            for i in 0..n {
+                                let ang = b.rotation * 1.4 + i as f32 * TAU / n as f32;
+                                let d = vec2(ang.cos(), ang.sin());
+                                ring_bullets.push(Bullet {
+                                    pos: b.pos + d * (b.radius + 4.0),
+                                    vel: d * speed_b,
+                                    damage: 11.0,
+                                    radius: 8.0,
+                                    life: 5.2,
+                                    pierce: 0,
+                                    explode: 0.0,
+                                    crit: false,
+                                    hit_ids: Vec::new(),
+                                    color: cyan(),
+                                });
+                            }
+                        }
+                        BossKind::Genesis => {
+                            // Chorros en espiral (dos llamas opuestas)
+                            b.pattern_timer = 0.14;
+                            let a1 = b.spiral * 4.2;
+                            let a2 = a1 + PI;
+                            for ang in [a1, a2] {
+                                let d = vec2(ang.cos(), ang.sin());
+                                ring_bullets.push(Bullet {
+                                    pos: b.pos + d * (b.radius + 4.0),
+                                    vel: d * 205.0
+                                        + vec2(randf(-16.0, 16.0), randf(-16.0, 16.0)),
+                                    damage: 9.0,
+                                    radius: 5.5,
+                                    life: 3.4,
+                                    pierce: 0,
+                                    explode: 0.0,
+                                    crit: false,
+                                    hit_ids: Vec::new(),
+                                    color: orange(),
+                                });
+                            }
+                        }
+                        BossKind::Oblivion => {
+                            // Espiral múltiple
+                            b.pattern_timer = if phase2 { 0.12 } else { 0.17 };
+                            let arms = if phase2 { 3 } else { 2 };
+                            for k in 0..arms {
+                                let ang = b.spiral * 3.2 + k as f32 * TAU / arms as f32;
+                                let d = vec2(ang.cos(), ang.sin());
+                                ring_bullets.push(Bullet {
+                                    pos: b.pos + d * (b.radius + 4.0),
+                                    vel: d * 185.0,
+                                    damage: 11.0,
+                                    radius: 6.0,
+                                    life: 4.8,
+                                    pierce: 0,
+                                    explode: 0.0,
+                                    crit: false,
+                                    hit_ids: Vec::new(),
+                                    color: magenta(),
+                                });
+                            }
+                        }
+                        BossKind::Eternum => {
+                            // Espiral creciente (fases 2 y 3)
+                            b.pattern_timer = if phase3 {
+                                0.09
+                            } else if phase2 {
+                                0.13
+                            } else {
+                                0.19
+                            };
+                            let arms = if phase3 { 4 } else if phase2 { 3 } else { 2 };
+                            let speed_b = if phase3 { 225.0 } else { 200.0 };
+                            for k in 0..arms {
+                                let ang = b.spiral * 2.6 + k as f32 * TAU / arms as f32;
+                                let d = vec2(ang.cos(), ang.sin());
+                                ring_bullets.push(Bullet {
+                                    pos: b.pos + d * (b.radius + 4.0),
+                                    vel: d * speed_b,
+                                    damage: 12.0,
+                                    radius: 6.5,
+                                    life: 4.6,
+                                    pierce: 0,
+                                    explode: 0.0,
+                                    crit: false,
+                                    hit_ids: Vec::new(),
+                                    color: cyan(),
+                                });
+                            }
+                        }
+                    }
+                }
+
+                // Invocaciones propias de cada IA
                 b.summon_timer -= dt;
                 if b.summon_timer <= 0.0 {
-                    b.summon_timer = if phase2 { 5.2 } else { 7.5 };
-                    for _ in 0..3 {
+                    let (summon_kind, count, cd) = match b.kind {
+                        BossKind::Nexus => (
+                            EnemyKind::Drone,
+                            if phase2 { 4 } else { 3 },
+                            if phase2 { 5.2 } else { 7.5 },
+                        ),
+                        BossKind::Athena => (
+                            EnemyKind::Shooter,
+                            if phase2 { 3 } else { 2 },
+                            if phase2 { 6.0 } else { 8.0 },
+                        ),
+                        BossKind::Genesis => (
+                            EnemyKind::Kamikaze,
+                            if phase2 { 3 } else { 2 },
+                            if phase2 { 5.0 } else { 7.0 },
+                        ),
+                        BossKind::Oblivion => (
+                            EnemyKind::Sniper,
+                            if phase2 { 2 } else { 1 },
+                            if phase2 { 7.0 } else { 9.0 },
+                        ),
+                        BossKind::Eternum => (
+                            if phase2 {
+                                EnemyKind::Kamikaze
+                            } else {
+                                EnemyKind::Drone
+                            },
+                            if phase3 { 4 } else if phase2 { 3 } else { 2 },
+                            if phase3 { 4.2 } else if phase2 { 5.6 } else { 7.0 },
+                        ),
+                    };
+                    b.summon_timer = cd;
+                    let zhp = 1.0 + self.zone as f32 * 0.5;
+                    for _ in 0..count {
                         let ang = randf(0.0, TAU);
                         let pos = b.pos + vec2(ang.cos(), ang.sin()) * (b.radius + 26.0);
                         let pos = vec2(
                             pos.x.clamp(PLAY_X0 + 20.0, PLAY_X1 - 20.0),
                             pos.y.clamp(PLAY_Y0 + 20.0, PLAY_Y1 - 20.0),
                         );
+                        let (hp, radius, dmg, spd, xp, scrap, st) = match summon_kind {
+                            EnemyKind::Drone => (18.0 * zhp, 11.0, 8.0, 120.0, 3, 2, 0.0),
+                            EnemyKind::Shooter => (30.0 * zhp, 14.0, 9.0, 66.0, 5, 3, 1.6),
+                            EnemyKind::Kamikaze => (16.0 * zhp, 11.0, 20.0, 150.0, 4, 2, 0.0),
+                            _ => (36.0 * zhp, 14.0, 14.0, 58.0, 6, 5, 2.0),
+                        };
                         add_enemies.push(Enemy {
                             id: self.next_id,
-                            kind: EnemyKind::Drone,
+                            kind: summon_kind,
                             pos,
-                            hp: 18.0,
-                            max_hp: 18.0,
-                            radius: 11.0,
-                            speed: 120.0,
-                            damage: 8.0,
-                            xp: 3,
-                            shoot_timer: 0.0,
+                            hp,
+                            max_hp: hp,
+                            radius,
+                            speed: spd,
+                            damage: dmg,
+                            xp,
+                            scrap,
+                            shoot_timer: st,
                             hit_flash: 0.0,
                             wobble: randf(0.0, TAU),
                         });
@@ -2239,6 +3149,47 @@ impl Game {
                             color: orange(),
                         });
                     }
+                }
+                EnemyKind::Kamikaze => {
+                    e.pos += dir * e.speed * dt;
+                    // Estalla al tocar al jugador (la explosión se resuelve al morir)
+                    if dist < e.radius + self.player.radius + 4.0 {
+                        e.hp = 0.0;
+                    }
+                }
+                EnemyKind::Sniper => {
+                    // Mantiene distancia larga y dispara ráfagas telegrafiadas
+                    if dist > 520.0 {
+                        e.pos += dir * e.speed * dt;
+                    } else if dist < 320.0 {
+                        e.pos -= dir * e.speed * 0.8 * dt;
+                    } else {
+                        let side = if e.id % 2 == 0 { 1.0 } else { -1.0 };
+                        e.pos += vec2(-dir.y, dir.x) * side * e.speed * 0.45 * dt;
+                    }
+                    e.pos.x = e.pos.x.clamp(PLAY_X0 + e.radius, PLAY_X1 - e.radius);
+                    e.pos.y = e.pos.y.clamp(PLAY_Y0 + e.radius, PLAY_Y1 - e.radius);
+                    e.shoot_timer -= dt;
+                    if e.shoot_timer <= 0.0 && dist < 780.0 {
+                        e.shoot_timer = randf(2.6, 3.4);
+                        for k in 0..3 {
+                            new_ebullets.push(Bullet {
+                                pos: e.pos + dir * (e.radius + 4.0 + k as f32 * 24.0),
+                                vel: dir * 430.0,
+                                damage: 13.0,
+                                radius: 5.5,
+                                life: 3.0,
+                                pierce: 0,
+                                explode: 0.0,
+                                crit: false,
+                                hit_ids: Vec::new(),
+                                color: cyan(),
+                            });
+                        }
+                    }
+                }
+                EnemyKind::Splitter => {
+                    e.pos += dir * e.speed * dt;
                 }
             }
         }
@@ -2473,10 +3424,21 @@ impl Game {
                     EnemyKind::Drone => orange(),
                     EnemyKind::Sentinel => red(),
                     EnemyKind::Shooter => purple(),
+                    EnemyKind::Kamikaze => yellow(),
+                    EnemyKind::Sniper => cyan(),
+                    EnemyKind::Splitter => green(),
                 };
-                for _ in 0..10 {
+                let burst = if e.kind == EnemyKind::Kamikaze { 22 } else { 10 };
+                for _ in 0..burst {
                     let ang = randf(0.0, TAU);
-                    let sp = randf(40.0, 210.0);
+                    let sp = randf(
+                        40.0,
+                        if e.kind == EnemyKind::Kamikaze {
+                            320.0
+                        } else {
+                            210.0
+                        },
+                    );
                     let life = randf(0.2, 0.5);
                     self.particles.push(Particle {
                         pos: e.pos,
@@ -2487,11 +3449,48 @@ impl Game {
                         color: alpha(col, 0.9),
                     });
                 }
+                // Kamikaze: estalla en área
+                if e.kind == EnemyKind::Kamikaze {
+                    self.novas.push(NovaFx {
+                        pos: e.pos,
+                        age: 0.0,
+                        max_age: 0.28,
+                        max_radius: 86.0,
+                        color: orange(),
+                    });
+                    self.shake = self.shake.max(0.15);
+                    let d = e.pos.distance(self.player.pos);
+                    if d < 86.0 + self.player.radius {
+                        self.damage_player(24.0 + self.zone as f32 * 2.0);
+                        if self.screen != Screen::Playing {
+                            return;
+                        }
+                    }
+                }
+                // Divisor: al morir se parte en dos drones
+                if e.kind == EnemyKind::Splitter {
+                    let prog = if self.wave_time_total > 0.01 {
+                        (1.0 - self.wave_time_left / self.wave_time_total).clamp(0.0, 1.0)
+                    } else {
+                        0.85
+                    };
+                    for side in [-1.0f32, 1.0] {
+                        let p = vec2(
+                            (e.pos.x + randf(-10.0, 10.0)).clamp(PLAY_X0 + 14.0, PLAY_X1 - 14.0),
+                            (e.pos.y + side * 20.0).clamp(PLAY_Y0 + 14.0, PLAY_Y1 - 14.0),
+                        );
+                        let child = self.make_enemy(EnemyKind::Drone, p, prog);
+                        self.enemies.push(child);
+                    }
+                }
                 let missing = 1.0 - (self.player.hp / self.player.max_hp.max(1.0)).clamp(0.0, 1.0);
                 let drop = if randf(0.0, 1.0) < 0.055 + missing * 0.09 {
                     PickupKind::Med(18.0)
                 } else {
-                    PickupKind::Xp(e.xp as f32)
+                    PickupKind::Xp {
+                        xp: e.xp as f32,
+                        scrap: e.scrap as f32,
+                    }
                 };
                 self.pickups.push(Pickup {
                     pos: e.pos + vec2(randf(-6.0, 6.0), randf(-6.0, 6.0)),
@@ -2533,7 +3532,7 @@ impl Game {
                     color: alpha(col, 0.95),
                 });
             }
-            self.screen = Screen::Victory;
+            self.on_mission_complete();
             return;
         }
 
@@ -2560,22 +3559,28 @@ impl Game {
         }
         for pk in collected {
             match pk {
-                PickupKind::Xp(v) => {
-                    self.scrap += v;
-                    self.add_xp(v);
+                PickupKind::Xp { xp, scrap } => {
+                    self.scrap += scrap;
+                    let old_level = self.player.level;
+                    self.add_xp(xp);
+                    if self.player.level > old_level {
+                        // Aviso flotante sin interrumpir la acción
+                        self.floaters.push(Floater {
+                            pos: self.player.pos + vec2(0.0, -40.0),
+                            text: format!("NIVEL {}", self.player.level),
+                            life: 1.0,
+                            max_life: 1.0,
+                            color: yellow(),
+                            size: 18.0,
+                        });
+                    }
                 }
                 PickupKind::Med(v) => {
                     self.player.hp = (self.player.hp + v).min(self.player.max_hp);
                 }
             }
         }
-        // Si se subió de nivel recogiendo, abrir la pantalla de mejora
-        if self.pending_levels > 0 && self.screen == Screen::Playing {
-            let choices = self.roll_choices();
-            self.choices = choices;
-            self.screen = Screen::LevelUp;
-            return;
-        }
+        // Las mejoras de nivel se eligen al terminar la oleada: no se interrumpe el combate.
 
         // Partículas, textos flotantes y ondas Nova
         for p in self.particles.iter_mut() {
@@ -2612,7 +3617,9 @@ impl Game {
         set_camera(&cam);
         match self.screen {
             Screen::Title => self.draw_title(t),
+            Screen::Missions => self.draw_missions(t),
             Screen::Intro(i) => self.draw_intro(i, t),
+            Screen::Briefing(z) => self.draw_briefing(z, t),
             Screen::Playing => self.draw_world(t),
             Screen::Paused => {
                 self.draw_world(t);
@@ -2625,6 +3632,10 @@ impl Game {
             Screen::Shop => {
                 self.draw_world(t);
                 self.draw_shop(t);
+            }
+            Screen::ZoneClear => {
+                self.draw_world(t);
+                self.draw_zoneclear(t);
             }
             Screen::GameOver => {
                 self.draw_world(t);
@@ -2656,6 +3667,16 @@ impl Game {
                 draw_line(z.x, z.y, p.x, p.y, 1.3, alpha(yellow(), 0.2));
                 draw_circle_lines(p.x, p.y, 24.0, 2.2, alpha(yellow(), 0.75));
                 draw_circle(p.x, p.y, 4.0, alpha(yellow(), 0.85));
+            }
+            if self.touch_mode {
+                // Botón táctil de pausa (esquina inferior derecha)
+                let (x, y, w, h) = pause_touch_rect();
+                let cx = x + w / 2.0;
+                let cy = y + h / 2.0;
+                draw_circle(cx, cy, 27.0, Color::new(0.03, 0.05, 0.07, 0.55));
+                draw_circle_lines(cx, cy, 27.0, 2.2, alpha(cyan(), 0.65));
+                draw_rectangle(cx - 8.0, cy - 10.0, 5.0, 20.0, alpha(cyan(), 0.92));
+                draw_rectangle(cx + 3.0, cy - 10.0, 5.0, 20.0, alpha(cyan(), 0.92));
             }
         }
     }
@@ -2731,6 +3752,17 @@ fn tap_pressed() -> bool {
         || touches().iter().any(|t| t.phase == TouchPhase::Started)
 }
 
+/// ¿Un toque nuevo empezó dentro del rectángulo virtual indicado?
+fn touch_started_at_rect(r: (f32, f32, f32, f32)) -> bool {
+    touches().iter().any(|t| {
+        if t.phase != TouchPhase::Started {
+            return false;
+        }
+        let p = to_virtual(t.position.x, t.position.y);
+        in_rect(p.x, p.y, r.0, r.1, r.2, r.3)
+    })
+}
+
 fn hp_color(ratio: f32) -> Color {
     if ratio > 0.55 {
         green()
@@ -2755,7 +3787,165 @@ fn draw_bar(x: f32, y: f32, w: f32, h: f32, ratio: f32, fill: Color, back: Color
 // Fondo de ciudad en ruinas y arena (campo real)
 // ---------------------------------------------------------------------------
 
-fn draw_city_backdrop(t: f32) {
+fn draw_city_backdrop(zone: usize, t: f32) {
+    if zone == 0 {
+        draw_city_backdrop_nexus(t);
+        return;
+    }
+    // Cielo y silueta propios de cada IA: (arriba, abajo, orbe, capa1, capa2, acento)
+    let (top, bottom, orb, l1, l2, accent) = match zone {
+        1 => (
+            (0.05, 0.09, 0.2),
+            (0.2, 0.28, 0.46),
+            (1.0, 0.85, 0.45),
+            (0.11, 0.14, 0.25),
+            (0.07, 0.09, 0.17),
+            yellow(),
+        ),
+        2 => (
+            (0.05, 0.09, 0.07),
+            (0.16, 0.2, 0.14),
+            (0.95, 0.55, 0.2),
+            (0.1, 0.14, 0.11),
+            (0.06, 0.09, 0.07),
+            green(),
+        ),
+        3 => (
+            (0.09, 0.03, 0.04),
+            (0.26, 0.09, 0.08),
+            (1.0, 0.35, 0.22),
+            (0.16, 0.07, 0.07),
+            (0.1, 0.04, 0.05),
+            red(),
+        ),
+        _ => (
+            (0.1, 0.07, 0.02),
+            (0.32, 0.24, 0.12),
+            (1.0, 0.92, 0.65),
+            (0.2, 0.15, 0.07),
+            (0.12, 0.09, 0.05),
+            yellow(),
+        ),
+    };
+    let bands = 30;
+    for i in 0..bands {
+        let k = i as f32 / bands as f32;
+        let c = Color::new(
+            top.0 + (bottom.0 - top.0) * k,
+            top.1 + (bottom.1 - top.1) * k,
+            top.2 + (bottom.2 - top.2) * k,
+            1.0,
+        );
+        draw_rectangle(0.0, H * k - 1.0, W, H / bands as f32 + 2.0, c);
+    }
+    // Orbe / sol / luna de la zona
+    for i in (1..=7).rev() {
+        let r = 90.0 + i as f32 * 55.0;
+        draw_circle(W * 0.72, H * 0.34, r, Color::new(orb.0, orb.1, orb.2, 0.02));
+    }
+    draw_circle(W * 0.72, H * 0.32, 46.0, Color::new(orb.0, orb.1, orb.2, 0.78));
+    // Skyline en dos capas
+    for (li, (base, col)) in [(0.62f32, l1), (0.72f32, l2)].iter().enumerate() {
+        let count = 26;
+        for i in 0..count {
+            let fi = i as f32;
+            let w = 34.0 + hash01(fi * 3.1 + li as f32 * 17.0) * 58.0;
+            let h = 70.0 + hash01(fi * 7.7 + li as f32 * 31.0) * 250.0;
+            let x = -20.0 + fi * (W + 40.0) / count as f32;
+            let y = H * base - h;
+            draw_rectangle(x, y, w, h + 30.0, rgb(col.0, col.1, col.2));
+            match zone {
+                1 => {
+                    // Columnas y frontones de la ciudadela de ATHENA
+                    draw_rectangle(
+                        x + 6.0,
+                        y - 8.0,
+                        w - 12.0,
+                        8.0,
+                        rgb(col.0 * 1.5, col.1 * 1.5, col.2 * 1.5),
+                    );
+                    for c in 0..3 {
+                        let lit = hash01(fi * 5.7 + c as f32 * 3.1 + li as f32 * 2.0) > 0.5;
+                        if lit {
+                            draw_rectangle(
+                                x + 8.0 + c as f32 * (w - 16.0) / 3.0,
+                                y + 14.0,
+                                3.0,
+                                h - 28.0,
+                                alpha(accent, 0.25),
+                            );
+                        }
+                    }
+                }
+                2 => {
+                    // Chimeneas industriales y luces de fábrica de GENESIS
+                    if i % 3 == 0 {
+                        draw_rectangle(
+                            x + w * 0.35,
+                            y - 46.0,
+                            w * 0.22,
+                            46.0,
+                            rgb(col.0 * 1.2, col.1 * 1.2, col.2 * 1.2),
+                        );
+                        draw_circle(
+                            x + w * 0.46,
+                            y - 50.0,
+                            10.0 + (t * 1.5 + fi).sin() * 3.0,
+                            Color::new(0.6, 0.65, 0.55, 0.10),
+                        );
+                    }
+                    for wy in 0..2 {
+                        let lit = hash01(fi * 9.1 + wy as f32 * 3.3 + li as f32 * 4.0) > 0.55;
+                        if lit {
+                            draw_rectangle(
+                                x + 8.0,
+                                y + 16.0 + wy as f32 * 22.0,
+                                w - 16.0,
+                                5.0,
+                                alpha(accent, 0.26),
+                            );
+                        }
+                    }
+                }
+                3 => {
+                    // Ruinas rotas y resplandor de incendios de OBLIVION
+                    if hash01(fi * 4.3 + li as f32 * 9.0) > 0.4 {
+                        draw_triangle(
+                            vec2(x, y),
+                            vec2(x + w * 0.6, y - 18.0),
+                            vec2(x + w, y),
+                            rgb(col.0, col.1, col.2),
+                        );
+                    }
+                    if hash01(fi * 6.7) > 0.7 {
+                        draw_circle(x + w * 0.5, y + h * 0.5, 18.0, Color::new(1.0, 0.35, 0.15, 0.08));
+                    }
+                }
+                _ => {
+                    // Torres doradas del núcleo de ETERNUM
+                    if hash01(fi * 5.3 + li as f32 * 11.0) > 0.35 {
+                        draw_rectangle(x + w * 0.4, y - 20.0, 4.0, 20.0, alpha(accent, 0.35));
+                        draw_circle(
+                            x + w * 0.4 + 2.0,
+                            y - 22.0,
+                            4.0,
+                            alpha(accent, 0.6 + 0.3 * (t * 2.0 + fi).sin()),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    let g = match zone {
+        1 => (0.07, 0.09, 0.14),
+        2 => (0.05, 0.07, 0.055),
+        3 => (0.08, 0.04, 0.04),
+        _ => (0.1, 0.08, 0.045),
+    };
+    draw_rectangle(0.0, H * 0.72, W, H * 0.3, rgb(g.0, g.1, g.2));
+}
+
+fn draw_city_backdrop_nexus(t: f32) {
     // Cielo nocturno con franjas de gradiente
     let bands = 30;
     for i in 0..bands {
@@ -2831,7 +4021,230 @@ fn draw_city_backdrop(t: f32) {
     }
 }
 
-fn draw_arena_bg(off: Vec2) {
+/// Fondo de la arena según la IA de la zona (NEXUS conserva el asfalto original).
+fn draw_arena_bg(zone: usize, off: Vec2) {
+    if zone == 0 {
+        draw_arena_bg_nexus(off);
+        return;
+    }
+    let ox = off.x;
+    let oy = off.y;
+    let w = PLAY_X1 - PLAY_X0;
+    let h = PLAY_Y1 - PLAY_Y0;
+    let x0 = PLAY_X0 + ox;
+    let y0 = PLAY_Y0 + oy;
+
+    // Paleta por zona: (base, banda, acera, bordillo, acento)
+    let (base, band, walk, curb, accent) = match zone {
+        1 => (
+            rgb(0.24, 0.27, 0.34),
+            Color::new(0.0, 0.0, 0.0, 0.10),
+            rgb(0.42, 0.45, 0.52),
+            rgb(0.62, 0.65, 0.7),
+            yellow(),
+        ),
+        2 => (
+            rgb(0.15, 0.18, 0.16),
+            Color::new(0.0, 0.0, 0.0, 0.16),
+            rgb(0.24, 0.28, 0.24),
+            rgb(0.45, 0.48, 0.4),
+            green(),
+        ),
+        3 => (
+            rgb(0.17, 0.115, 0.12),
+            Color::new(0.05, 0.0, 0.0, 0.2),
+            rgb(0.23, 0.155, 0.15),
+            rgb(0.42, 0.29, 0.26),
+            red(),
+        ),
+        _ => (
+            rgb(0.21, 0.185, 0.13),
+            Color::new(0.05, 0.03, 0.0, 0.16),
+            rgb(0.36, 0.31, 0.21),
+            rgb(0.78, 0.64, 0.33),
+            yellow(),
+        ),
+    };
+    // Marco exterior
+    draw_rectangle(x0 - 10.0, y0 - 10.0, w + 20.0, h + 20.0, rgb(0.035, 0.04, 0.05));
+    draw_rectangle(x0 - 10.0, y0 - 10.0, w + 20.0, h + 20.0, rgb(0.055, 0.062, 0.075));
+    // Suelo base y variación
+    draw_rectangle(x0, y0, w, h, base);
+    for i in 0..16 {
+        let by = y0 + h * (i as f32 + 0.5) / 16.0;
+        if i % 2 == 0 {
+            draw_rectangle(x0, by - h / 32.0, w, h / 16.0, band);
+        }
+    }
+    for i in 0..10 {
+        let fi = i as f32;
+        let bx = x0 + w * fi / 10.0;
+        let a = 0.025 + 0.035 * hash01(fi * 5.1 + zone as f32);
+        draw_rectangle(bx, y0, w / 10.0, h, Color::new(1.0, 1.0, 1.0, a));
+    }
+
+    // Motivo característico de cada zona
+    match zone {
+        1 => {
+            // Ciudadela de ATHENA: losas de mármol, columnas y filigrana dorada
+            for gx in 0..12 {
+                let lx = x0 + gx as f32 * (w / 12.0);
+                draw_line(lx, y0, lx, y0 + h, 1.2, Color::new(0.7, 0.8, 1.0, 0.10));
+            }
+            for gy in 0..7 {
+                let ly = y0 + gy as f32 * (h / 7.0);
+                draw_line(x0, ly, x0 + w, ly, 1.2, Color::new(0.7, 0.8, 1.0, 0.10));
+            }
+            for k in 0..5 {
+                let cx = x0 + w / 2.0 - 240.0 + k as f32 * 120.0;
+                draw_poly(cx, y0 + h / 2.0, 4, 22.0, PI / 4.0, alpha(accent, 0.10));
+                draw_poly(cx, y0 + h / 2.0, 4, 16.0, PI / 4.0, alpha(accent, 0.18));
+            }
+            for cx in [x0 + 36.0, x0 + w - 36.0] {
+                for cy in [y0 + 58.0, y0 + h - 58.0] {
+                    draw_circle(cx, cy, 22.0, Color::new(0.6, 0.62, 0.7, 0.16));
+                    draw_circle_lines(cx, cy, 22.0, 2.0, alpha(accent, 0.2));
+                }
+            }
+        }
+        2 => {
+            // Fábrica de GENESIS: placas metálicas, franjas de peligro y rejillas
+            for gx in 0..8 {
+                let lx = x0 + 40.0 + gx as f32 * (w - 80.0) / 7.0;
+                for gy in 0..4 {
+                    let ly = y0 + 70.0 + gy as f32 * 108.0;
+                    draw_rectangle_lines(
+                        lx - 48.0,
+                        ly - 36.0,
+                        96.0,
+                        72.0,
+                        1.6,
+                        Color::new(0.55, 0.62, 0.55, 0.13),
+                    );
+                    draw_circle(lx - 40.0, ly - 28.0, 2.2, Color::new(0.6, 0.68, 0.6, 0.25));
+                    draw_circle(lx + 40.0, ly + 28.0, 2.2, Color::new(0.6, 0.68, 0.6, 0.25));
+                }
+            }
+            for ly in [y0 + 44.0, y0 + h - 44.0] {
+                let mut xx = x0 + 10.0;
+                while xx < x0 + w - 14.0 {
+                    let stripe = ((xx - x0) / 18.0) as i32 % 2 == 0;
+                    draw_rectangle(
+                        xx,
+                        ly,
+                        18.0,
+                        8.0,
+                        if stripe {
+                            Color::new(0.9, 0.72, 0.15, 0.5)
+                        } else {
+                            Color::new(0.05, 0.06, 0.05, 0.6)
+                        },
+                    );
+                    xx += 18.0;
+                }
+            }
+            for gx in 0..4 {
+                let cx = x0 + w * (gx as f32 + 0.5) / 4.0;
+                draw_rectangle(cx - 46.0, y0 + h / 2.0 - 26.0, 92.0, 52.0, Color::new(0.0, 0.0, 0.0, 0.28));
+                for sl in 0..5 {
+                    draw_rectangle(
+                        cx - 38.0 + sl as f32 * 17.0,
+                        y0 + h / 2.0 - 20.0,
+                        6.0,
+                        40.0,
+                        alpha(accent, 0.20),
+                    );
+                }
+            }
+        }
+        3 => {
+            // Yermo de OBLIVION: cráteres, ceniza y grietas de lava
+            for k in 0..14 {
+                let fk = k as f32;
+                let cx = x0 + 70.0 + hash01(fk * 4.7 + 3.0) * (w - 140.0);
+                let cy = y0 + 60.0 + hash01(fk * 7.9 + 1.0) * (h - 120.0);
+                let rr = 22.0 + hash01(fk * 9.3 + 5.0) * 46.0;
+                draw_ellipse(cx + 4.0, cy + 5.0, rr * 1.1, rr * 0.72, 0.0, Color::new(0.06, 0.03, 0.035, 0.55));
+                draw_ellipse(cx, cy, rr, rr * 0.62, 0.0, Color::new(0.10, 0.06, 0.065, 0.7));
+                draw_ellipse(cx - 3.0, cy - 2.0, rr * 0.62, rr * 0.36, 0.0, Color::new(0.04, 0.02, 0.025, 0.55));
+            }
+            for k in 0..10 {
+                let fk = k as f32;
+                let mut p = vec2(
+                    x0 + 50.0 + hash01(fk * 6.1) * (w - 100.0),
+                    y0 + 50.0 + hash01(fk * 2.9) * (h - 100.0),
+                );
+                let mut ang = hash01(fk * 8.7) * TAU;
+                for s in 0..4 {
+                    ang += (hash01(fk * 3.3 + s as f32 * 5.7) - 0.5) * 1.3;
+                    let len = 24.0 + hash01(fk * 1.7 + s as f32 * 2.9) * 30.0;
+                    let np = p + vec2(ang.cos(), ang.sin()) * len;
+                    draw_line(p.x, p.y, np.x, np.y, 3.0, Color::new(0.95, 0.35, 0.12, 0.20));
+                    draw_line(p.x, p.y, np.x, np.y, 1.2, Color::new(1.0, 0.55, 0.2, 0.5));
+                    p = np;
+                }
+            }
+            for k in 0..26 {
+                let fk = k as f32;
+                let cx = x0 + hash01(fk * 5.3) * w;
+                let cy = y0 + hash01(fk * 9.1) * h;
+                draw_circle(cx, cy, 3.0 + hash01(fk * 2.2) * 8.0, Color::new(0.55, 0.5, 0.48, 0.07));
+            }
+        }
+        _ => {
+            // Núcleo de ETERNUM: plataforma dorada con anillos concéntricos
+            let cx = x0 + w / 2.0;
+            let cy = y0 + h / 2.0;
+            for k in 0..6 {
+                let rr = 70.0 + k as f32 * 52.0;
+                draw_circle_lines(cx, cy, rr, 1.8, alpha(accent, 0.16));
+                draw_circle_lines(cx, cy, rr + 8.0, 0.8, Color::new(1.0, 0.95, 0.8, 0.10));
+            }
+            for k in 0..12 {
+                let a = k as f32 * TAU / 12.0;
+                let p1 = vec2(cx + a.cos() * 70.0, cy + a.sin() * 70.0);
+                let p2 = vec2(cx + a.cos() * 330.0, cy + a.sin() * 330.0);
+                draw_line(p1.x, p1.y, p2.x, p2.y, 1.0, alpha(accent, 0.10));
+            }
+            draw_circle_lines(cx, cy, 58.0, 3.0, alpha(accent, 0.28));
+            draw_circle(cx, cy, 26.0, alpha(accent, 0.16));
+        }
+    }
+
+    // Aceras, bordillos y muro perimetral
+    let sidewalk = 24.0;
+    draw_rectangle(x0, y0, w, sidewalk, walk);
+    draw_rectangle(x0, y0 + h - sidewalk, w, sidewalk, walk);
+    for i in 0..40 {
+        let bx = x0 + i as f32 * (w / 40.0);
+        draw_line(bx, y0, bx, y0 + sidewalk, 1.0, Color::new(0.0, 0.0, 0.0, 0.22));
+        draw_line(bx + 13.0, y0 + h - sidewalk, bx + 13.0, y0 + h, 1.0, Color::new(0.0, 0.0, 0.0, 0.22));
+    }
+    draw_rectangle(x0, y0 + sidewalk, w, 4.0, curb);
+    draw_rectangle(x0, y0 + h - sidewalk - 4.0, w, 4.0, curb);
+    draw_rectangle(x0, y0 + sidewalk + 4.0, w, 3.0, Color::new(0.0, 0.0, 0.0, 0.35));
+    draw_rectangle(x0, y0 + h - sidewalk - 7.0, w, 3.0, Color::new(0.0, 0.0, 0.0, 0.35));
+    draw_rectangle(x0, y0, w, 10.0, Color::new(0.0, 0.0, 0.0, 0.28));
+    draw_rectangle(x0, y0, 10.0, h, Color::new(0.0, 0.0, 0.0, 0.22));
+    draw_rectangle(x0 + w - 8.0, y0, 8.0, h, Color::new(0.0, 0.0, 0.0, 0.18));
+    let wall_col = rgb(0.075, 0.085, 0.105);
+    draw_rectangle_lines(x0 - 4.0, y0 - 4.0, w + 8.0, h + 8.0, 6.0, wall_col);
+    draw_rectangle_lines(x0 - 1.0, y0 - 1.0, w + 2.0, h + 2.0, 2.0, alpha(accent, 0.28));
+    let mut rx = x0 + 40.0;
+    while rx < x0 + w - 20.0 {
+        draw_circle(rx, y0 - 4.0, 3.2, alpha(accent, 0.55));
+        draw_circle(rx, y0 + h + 4.0, 3.2, alpha(accent, 0.55));
+        rx += 112.0;
+    }
+    let mut ry = y0 + 40.0;
+    while ry < y0 + h - 20.0 {
+        draw_circle(x0 - 4.0, ry, 3.2, alpha(accent, 0.55));
+        draw_circle(x0 + w + 4.0, ry, 3.2, alpha(accent, 0.55));
+        ry += 112.0;
+    }
+}
+
+fn draw_arena_bg_nexus(off: Vec2) {
     let ox = off.x;
     let oy = off.y;
     let w = PLAY_X1 - PLAY_X0;
@@ -2980,6 +4393,65 @@ fn draw_arena_bg(off: Vec2) {
 }
 
 fn draw_decals(g: &Game, off: Vec2) {
+    // Paleta de escombros y manchas según la zona: (tornillo A/B/luz,
+    // mancha oscura/brillo, bloque A/B/luz, varilla oxidada).
+    let (bolt_a, bolt_b, bolt_c, stain_a, stain_b, slab_a, slab_b, slab_c, rod) = match g.zone {
+        0 => (
+            rgb(0.34, 0.37, 0.42),
+            rgb(0.27, 0.29, 0.33),
+            rgb(0.5, 0.53, 0.58),
+            Color::new(0.015, 0.02, 0.025, 0.27),
+            Color::new(0.28, 0.36, 0.45, 0.10),
+            rgb(0.3, 0.31, 0.33),
+            rgb(0.37, 0.38, 0.4),
+            rgb(0.24, 0.25, 0.27),
+            rgb(0.42, 0.22, 0.14),
+        ),
+        1 => (
+            rgb(0.62, 0.63, 0.68),
+            rgb(0.48, 0.5, 0.55),
+            rgb(0.8, 0.78, 0.72),
+            Color::new(0.03, 0.04, 0.07, 0.20),
+            Color::new(0.7, 0.78, 0.9, 0.08),
+            rgb(0.5, 0.52, 0.57),
+            rgb(0.63, 0.64, 0.68),
+            rgb(0.37, 0.39, 0.44),
+            rgb(0.62, 0.5, 0.25),
+        ),
+        2 => (
+            rgb(0.3, 0.36, 0.3),
+            rgb(0.22, 0.27, 0.22),
+            rgb(0.48, 0.55, 0.48),
+            Color::new(0.015, 0.02, 0.015, 0.35),
+            Color::new(0.35, 0.48, 0.3, 0.10),
+            rgb(0.24, 0.28, 0.24),
+            rgb(0.35, 0.4, 0.34),
+            rgb(0.17, 0.2, 0.17),
+            rgb(0.62, 0.4, 0.15),
+        ),
+        3 => (
+            rgb(0.3, 0.2, 0.19),
+            rgb(0.2, 0.13, 0.12),
+            rgb(0.55, 0.3, 0.22),
+            Color::new(0.015, 0.01, 0.01, 0.38),
+            Color::new(0.5, 0.18, 0.1, 0.10),
+            rgb(0.22, 0.14, 0.13),
+            rgb(0.33, 0.2, 0.17),
+            rgb(0.15, 0.095, 0.095),
+            rgb(0.72, 0.28, 0.12),
+        ),
+        _ => (
+            rgb(0.48, 0.38, 0.18),
+            rgb(0.34, 0.27, 0.12),
+            rgb(0.8, 0.66, 0.32),
+            Color::new(0.05, 0.035, 0.01, 0.25),
+            Color::new(0.85, 0.7, 0.35, 0.09),
+            rgb(0.36, 0.29, 0.15),
+            rgb(0.49, 0.39, 0.2),
+            rgb(0.25, 0.19, 0.1),
+            rgb(0.75, 0.58, 0.22),
+        ),
+    };
     for d in &g.decals {
         let p = d.pos + off;
         if p.x < PLAY_X0 || p.x > PLAY_X1 || p.y < PLAY_Y0 || p.y > PLAY_Y1 {
@@ -2988,45 +4460,44 @@ fn draw_decals(g: &Game, off: Vec2) {
         match d.kind {
             0 => {
                 // Pequeños tornillos y escombros metálicos
-                let c = rgb(0.34, 0.37, 0.42);
-                orect(p, d.size * 1.6, d.size * 0.7, d.rot, c);
-                orect(p + vec2(4.0, 2.5), d.size, d.size * 0.55, d.rot + 0.7, rgb(0.27, 0.29, 0.33));
-                draw_circle(p.x - 3.0, p.y - 1.0, d.size * 0.22, rgb(0.5, 0.53, 0.58));
+                orect(p, d.size * 1.6, d.size * 0.7, d.rot, bolt_a);
+                orect(p + vec2(4.0, 2.5), d.size, d.size * 0.55, d.rot + 0.7, bolt_b);
+                draw_circle(p.x - 3.0, p.y - 1.0, d.size * 0.22, bolt_c);
             }
             1 => {
                 // Manchas de aceite / charcos
-                draw_ellipse(p.x, p.y, d.size * 1.9, d.size * 1.15, d.rot, Color::new(0.015, 0.02, 0.025, 0.27));
+                draw_ellipse(p.x, p.y, d.size * 1.9, d.size * 1.15, d.rot, stain_a);
                 draw_ellipse(
                     p.x - 3.0,
                     p.y - 2.0,
                     d.size * 1.2,
                     d.size * 0.55,
                     d.rot - 0.3,
-                    Color::new(0.28, 0.36, 0.45, 0.10),
+                    stain_b,
                 );
             }
             _ => {
                 // Bloques de hormigón / escombros
                 draw_ellipse(p.x + 5.0, p.y + 8.0, d.size * 1.25, d.size * 0.7, d.rot, Color::new(0.0, 0.0, 0.0, 0.3));
-                orect(p, d.size * 1.45, d.size * 0.82, d.rot, rgb(0.3, 0.31, 0.33));
+                orect(p, d.size * 1.45, d.size * 0.82, d.rot, slab_a);
                 orect(
                     p + vec2(6.0, -5.0),
                     d.size * 0.9,
                     d.size * 0.55,
                     d.rot - 0.45,
-                    rgb(0.37, 0.38, 0.4),
+                    slab_b,
                 );
                 orect(
                     p + vec2(-7.0, 5.0),
                     d.size * 0.62,
                     d.size * 0.42,
                     d.rot + 0.5,
-                    rgb(0.24, 0.25, 0.27),
+                    slab_c,
                 );
                 // Varilla de acero oxidada
                 let a = p + vec2(-d.size * 0.45, -d.size * 0.2);
                 let b = p + vec2(d.size * 0.38, d.size * 0.25);
-                draw_line(a.x, a.y, b.x, b.y, 2.0, rgb(0.42, 0.22, 0.14));
+                draw_line(a.x, a.y, b.x, b.y, 2.0, rod);
             }
         }
     }
@@ -3420,12 +4891,171 @@ fn draw_shooter(e: &Enemy, pos: Vec2, player_pos: Vec2) {
     }
 }
 
+fn draw_kamikaze(e: &Enemy, pos: Vec2) {
+    let r = e.radius;
+    let pulse = 0.5 + 0.5 * (e.wobble * 14.0).sin();
+    // Halo inestable
+    draw_circle(pos.x, pos.y, r * 1.7, alpha(red(), 0.10 + 0.08 * pulse));
+    // Pinchos
+    for k in 0..6 {
+        let a = e.wobble * 5.0 + k as f32 * TAU / 6.0;
+        let p1 = pos + vec2(a.cos(), a.sin()) * r * 0.8;
+        let p2 = pos + vec2(a.cos(), a.sin()) * r * 1.45;
+        draw_line(p1.x, p1.y, p2.x, p2.y, 3.0, rgb(0.3, 0.18, 0.12));
+        draw_circle(p2.x, p2.y, 2.4, orange());
+    }
+    // Cuerpo bomba
+    draw_circle(pos.x + 3.0, pos.y + 6.0, r, Color::new(0.0, 0.0, 0.0, 0.3));
+    draw_circle(pos.x, pos.y, r, rgb(0.2, 0.1, 0.08));
+    draw_circle(pos.x, pos.y, r * 0.78, rgb(0.45, 0.22, 0.14));
+    draw_circle(pos.x, pos.y, r * 0.5, alpha(red(), 0.35 + 0.6 * pulse));
+    draw_circle(pos.x, pos.y, r * 0.28, rgb(1.0, 0.92, 0.7));
+    if e.hit_flash > 0.0 {
+        draw_circle(pos.x, pos.y, r * 1.1, Color::new(1.0, 1.0, 1.0, 0.5 * e.hit_flash));
+    }
+}
+
+fn draw_sniper(e: &Enemy, pos: Vec2, player_pos: Vec2) {
+    let r = e.radius;
+    let to_p = player_pos - pos;
+    let aim = to_p.y.atan2(to_p.x);
+    // Láser de apuntado tenue
+    let len = to_p.length().min(430.0);
+    let lp = pos + vec2(aim.cos(), aim.sin()) * len;
+    draw_line(pos.x, pos.y, lp.x, lp.y, 1.2, alpha(cyan(), 0.14));
+    // Sombra y cuerpo alargado
+    draw_ellipse(pos.x + 3.0, pos.y + 5.0, r * 1.3, r * 0.7, aim, Color::new(0.0, 0.0, 0.0, 0.32));
+    orect(pos, r * 2.0, r * 1.3, aim, rgb(0.1, 0.13, 0.18));
+    orect(pos, r * 1.7, r * 1.0, aim, rgb(0.24, 0.3, 0.4));
+    // Cañón largo
+    let b0 = rp(pos, aim, r * 0.4, 0.0);
+    let b1 = rp(pos, aim, r * 2.4, 0.0);
+    draw_line(b0.x, b0.y, b1.x, b1.y, 5.0, rgb(0.14, 0.18, 0.24));
+    draw_line(b0.x, b0.y, b1.x, b1.y, 1.8, cyan());
+    // Lente
+    let lens = rp(pos, aim, r * 0.1, 0.0);
+    draw_circle(lens.x, lens.y, r * 0.36, alpha(cyan(), 0.3));
+    draw_circle(lens.x, lens.y, r * 0.2, cyan());
+    if e.hit_flash > 0.0 {
+        draw_circle(pos.x, pos.y, r * 1.1, Color::new(1.0, 1.0, 1.0, 0.5 * e.hit_flash));
+    }
+}
+
+fn draw_splitter(e: &Enemy, pos: Vec2) {
+    let r = e.radius;
+    let pulse = 0.5 + 0.5 * (e.wobble * 3.0).sin();
+    draw_ellipse(pos.x + 4.0, pos.y + 8.0, r * 1.3, r * 0.7, 0.0, Color::new(0.0, 0.0, 0.0, 0.3));
+    draw_poly(pos.x, pos.y, 6, r * 1.1, e.wobble * 0.4, rgb(0.1, 0.2, 0.14));
+    draw_poly(pos.x, pos.y, 6, r * 0.95, e.wobble * 0.4, rgb(0.24, 0.5, 0.34));
+    draw_poly(pos.x, pos.y, 6, r * 0.7, -e.wobble * 0.5, rgb(0.16, 0.32, 0.22));
+    // Núcleo doble que se separa
+    let off = r * 0.22 * pulse;
+    draw_circle(pos.x - off, pos.y, r * 0.26, green());
+    draw_circle(pos.x + off, pos.y, r * 0.26, green());
+    draw_line(pos.x, pos.y - r * 0.6, pos.x, pos.y + r * 0.6, 1.4, Color::new(0.0, 0.0, 0.0, 0.4));
+    if e.hit_flash > 0.0 {
+        draw_circle(pos.x, pos.y, r * 1.05, Color::new(1.0, 1.0, 1.0, 0.5 * e.hit_flash));
+    }
+}
+
+/// Color representativo de cada jefe según su fase.
+fn boss_color(kind: BossKind, phase2: bool) -> Color {
+    match kind {
+        BossKind::Nexus => {
+            if phase2 {
+                orange()
+            } else {
+                magenta()
+            }
+        }
+        BossKind::Athena => {
+            if phase2 {
+                orange()
+            } else {
+                yellow()
+            }
+        }
+        BossKind::Genesis => {
+            if phase2 {
+                orange()
+            } else {
+                green()
+            }
+        }
+        BossKind::Oblivion => {
+            if phase2 {
+                magenta()
+            } else {
+                red()
+            }
+        }
+        BossKind::Eternum => {
+            if phase2 {
+                orange()
+            } else {
+                yellow()
+            }
+        }
+    }
+}
+
+/// Dibuja al jefe de la zona con forma propia: hexágono (NEXUS), escudo
+/// (ATHENA), engranaje (GENESIS), vacío (OBLIVION) y corona solar (ETERNUM).
 fn draw_boss(b: &Boss, off: Vec2, player_pos: Vec2, t: f32) {
     let pos = b.pos + off;
     let phase2 = b.hp <= b.max_hp * 0.5;
-    let main = if phase2 { orange() } else { magenta() };
-    let sec = if phase2 { red() } else { cyan() };
+    let phase3 = b.kind == BossKind::Eternum && b.hp <= b.max_hp * 0.28;
+    let main = if phase3 {
+        rgb(1.0, 0.95, 0.7)
+    } else {
+        boss_color(b.kind, phase2)
+    };
+    let sec = match b.kind {
+        BossKind::Nexus => {
+            if phase2 {
+                red()
+            } else {
+                cyan()
+            }
+        }
+        BossKind::Athena => {
+            if phase2 {
+                red()
+            } else {
+                cyan()
+            }
+        }
+        BossKind::Genesis => {
+            if phase2 {
+                yellow()
+            } else {
+                orange()
+            }
+        }
+        BossKind::Oblivion => {
+            if phase2 {
+                orange()
+            } else {
+                purple()
+            }
+        }
+        BossKind::Eternum => {
+            if phase2 {
+                cyan()
+            } else {
+                rgb(0.95, 0.98, 1.0)
+            }
+        }
+    };
     let r = b.radius;
+    let rot = b.rotation;
+    let to_p = (player_pos + off) - pos;
+    let eye_dir = if to_p.length_squared() > 1.0 {
+        to_p.normalize()
+    } else {
+        vec2(1.0, 0.0)
+    };
+    let ey = eye_dir.y.atan2(eye_dir.x);
 
     // Aura
     for i in (1..=4).rev() {
@@ -3435,48 +5065,144 @@ fn draw_boss(b: &Boss, off: Vec2, player_pos: Vec2, t: f32) {
     // Sombra
     draw_ellipse(pos.x + 5.0, pos.y + 13.0, r * 1.15, r * 0.7, 0.0, Color::new(0.0, 0.0, 0.0, 0.4));
 
-    // Anillo exterior giratorio con 8 segmentos
-    let rot = b.rotation;
-    for i in 0..8 {
-        let a = rot + i as f32 * TAU / 8.0;
-        let p = pos + vec2(a.cos(), a.sin()) * (r + 10.0);
-        orect(p, 16.0, 9.0, a + PI * 0.5, rgb(0.2, 0.22, 0.28));
-        orect(p, 10.0, 4.0, a + PI * 0.5, alpha(sec, 0.9));
-    }
-    // Cuerpo principal hexagonal
-    draw_poly(pos.x, pos.y, 6, r * 1.12, -rot * 0.6, rgb(0.09, 0.1, 0.13));
-    draw_poly(pos.x, pos.y, 6, r * 0.98, -rot * 0.6, rgb(0.24, 0.27, 0.33));
-    draw_poly(pos.x, pos.y, 6, r * 0.8, -rot * 0.6 + PI / 6.0, rgb(0.36, 0.41, 0.48));
-    draw_poly(pos.x, pos.y, 6, r * 0.62, -rot * 0.6, rgb(0.12, 0.14, 0.18));
-    // Aristas
-    for i in 0..6 {
-        let a = -rot * 0.6 + i as f32 * TAU / 6.0;
-        let p1 = pos + vec2(a.cos(), a.sin()) * r * 0.64;
-        let p2 = pos + vec2(a.cos(), a.sin()) * r * 0.97;
-        draw_line(p1.x, p1.y, p2.x, p2.y, 2.2, alpha(sec, 0.45));
-    }
-    // Ojo central que mira al jugador
-    let to_p = (player_pos + off) - pos;
-    let eye_dir = if to_p.length_squared() > 1.0 {
-        to_p.normalize()
-    } else {
-        vec2(1.0, 0.0)
-    };
-    draw_circle(pos.x, pos.y, r * 0.5, alpha(main, 0.3));
-    draw_circle(pos.x, pos.y, r * 0.38, main);
-    let pupil = pos + eye_dir * r * 0.14;
-    draw_circle(pupil.x, pupil.y, r * 0.2, rgb(0.05, 0.06, 0.1));
-    draw_circle(pupil.x, pupil.y, r * 0.09, Color::new(1.0, 1.0, 1.0, 0.95));
-    // Pupila blanca mirando al jugador
-    let glint = pos + eye_dir * r * 0.18 + vec2(-3.0, -3.0);
-    draw_circle(glint.x, glint.y, 2.4, Color::new(1.0, 1.0, 1.0, 0.8));
-
-    // Núcleos flotantes
-    for i in 0..3 {
-        let a = -rot * 1.7 + i as f32 * TAU / 3.0;
-        let p = pos + vec2(a.cos(), a.sin()) * (r * 0.78);
-        draw_circle(p.x, p.y, 5.0, alpha(sec, 0.85));
-        draw_circle(p.x, p.y, 2.2, Color::new(1.0, 1.0, 1.0, 0.9));
+    match b.kind {
+        BossKind::Nexus => {
+            // Anillo exterior giratorio con 8 segmentos
+            for i in 0..8 {
+                let a = rot + i as f32 * TAU / 8.0;
+                let p = pos + vec2(a.cos(), a.sin()) * (r + 10.0);
+                orect(p, 16.0, 9.0, a + PI * 0.5, rgb(0.2, 0.22, 0.28));
+                orect(p, 10.0, 4.0, a + PI * 0.5, alpha(sec, 0.9));
+            }
+            // Cuerpo hexagonal
+            draw_poly(pos.x, pos.y, 6, r * 1.12, -rot * 0.6, rgb(0.09, 0.1, 0.13));
+            draw_poly(pos.x, pos.y, 6, r * 0.98, -rot * 0.6, rgb(0.24, 0.27, 0.33));
+            draw_poly(pos.x, pos.y, 6, r * 0.8, -rot * 0.6 + PI / 6.0, rgb(0.36, 0.41, 0.48));
+            draw_poly(pos.x, pos.y, 6, r * 0.62, -rot * 0.6, rgb(0.12, 0.14, 0.18));
+            for i in 0..6 {
+                let a = -rot * 0.6 + i as f32 * TAU / 6.0;
+                let p1 = pos + vec2(a.cos(), a.sin()) * r * 0.64;
+                let p2 = pos + vec2(a.cos(), a.sin()) * r * 0.97;
+                draw_line(p1.x, p1.y, p2.x, p2.y, 2.2, alpha(sec, 0.45));
+            }
+            // Ojo que mira al jugador
+            draw_circle(pos.x, pos.y, r * 0.5, alpha(main, 0.3));
+            draw_circle(pos.x, pos.y, r * 0.38, main);
+            let pupil = pos + eye_dir * r * 0.14;
+            draw_circle(pupil.x, pupil.y, r * 0.2, rgb(0.05, 0.06, 0.1));
+            draw_circle(pupil.x, pupil.y, r * 0.09, Color::new(1.0, 1.0, 1.0, 0.95));
+            let glint = pos + eye_dir * r * 0.18 + vec2(-3.0, -3.0);
+            draw_circle(glint.x, glint.y, 2.4, Color::new(1.0, 1.0, 1.0, 0.8));
+            // Núcleos flotantes
+            for i in 0..3 {
+                let a = -rot * 1.7 + i as f32 * TAU / 3.0;
+                let p = pos + vec2(a.cos(), a.sin()) * (r * 0.78);
+                draw_circle(p.x, p.y, 5.0, alpha(sec, 0.85));
+                draw_circle(p.x, p.y, 2.2, Color::new(1.0, 1.0, 1.0, 0.9));
+            }
+        }
+        BossKind::Athena => {
+            // Lanzas flotantes orbitando
+            for i in 0..4 {
+                let a = rot + i as f32 * TAU / 4.0 + PI / 4.0;
+                let p = pos + vec2(a.cos(), a.sin()) * (r + 20.0);
+                let tip = p + vec2(a.cos(), a.sin()) * 16.0;
+                draw_line(p.x, p.y, tip.x, tip.y, 5.0, rgb(0.35, 0.33, 0.25));
+                draw_line(p.x, p.y, tip.x, tip.y, 2.0, main);
+                draw_circle(p.x, p.y, 4.0, alpha(sec, 0.85));
+            }
+            // Escudo octogonal de la ciudadela
+            draw_poly(pos.x, pos.y, 8, r * 1.12, rot * 0.25, rgb(0.12, 0.12, 0.14));
+            draw_poly(pos.x, pos.y, 8, r * 1.0, rot * 0.25, rgb(0.45, 0.42, 0.34));
+            draw_poly(pos.x, pos.y, 8, r * 0.86, rot * 0.25 + PI / 8.0, rgb(0.75, 0.68, 0.48));
+            draw_poly(pos.x, pos.y, 8, r * 0.68, rot * 0.25, rgb(0.16, 0.17, 0.22));
+            orect(pos, r * 1.15, r * 0.2, rot * 0.25, alpha(main, 0.75));
+            orect(pos, r * 0.2, r * 1.15, rot * 0.25, alpha(main, 0.75));
+            draw_circle(pos.x, pos.y, r * 0.42, alpha(sec, 0.28));
+            draw_circle(pos.x, pos.y, r * 0.3, sec);
+            let pupil = pos + eye_dir * r * 0.1;
+            draw_circle(pupil.x, pupil.y, r * 0.15, rgb(0.04, 0.06, 0.1));
+        }
+        BossKind::Genesis => {
+            // Engranaje dentado con horno central
+            for i in 0..10 {
+                let a = rot + i as f32 * TAU / 10.0;
+                let p = pos + vec2(a.cos(), a.sin()) * (r + 4.0);
+                orect(p, 15.0, 12.0, a, rgb(0.2, 0.24, 0.2));
+                orect(p, 9.0, 6.0, a, rgb(0.45, 0.5, 0.42));
+            }
+            draw_circle(pos.x, pos.y, r * 1.06, rgb(0.09, 0.11, 0.09));
+            draw_circle(pos.x, pos.y, r * 0.96, rgb(0.29, 0.34, 0.29));
+            draw_circle(pos.x, pos.y, r * 0.78, rgb(0.18, 0.22, 0.18));
+            for i in 0..6 {
+                let a = rot * 1.5 + i as f32 * TAU / 6.0;
+                let p1 = pos + vec2(a.cos(), a.sin()) * r * 0.3;
+                let p2 = pos + vec2(a.cos(), a.sin()) * r * 0.74;
+                draw_line(p1.x, p1.y, p2.x, p2.y, 4.0, alpha(sec, 0.5));
+            }
+            // Horno
+            draw_circle(pos.x, pos.y, r * 0.52, alpha(main, 0.28));
+            draw_circle(pos.x, pos.y, r * 0.4, main);
+            draw_circle(pos.x, pos.y, r * 0.24, rgb(1.0, 0.95, 0.7));
+            draw_circle(pos.x, pos.y, r * 0.12, Color::new(1.0, 1.0, 1.0, 0.9));
+        }
+        BossKind::Oblivion => {
+            // Vórtice oscuro con anillos espirales y ojo rasgado
+            for k in 0..3 {
+                let rr = r + 12.0 + k as f32 * 10.0;
+                draw_circle_lines(
+                    pos.x,
+                    pos.y,
+                    rr,
+                    2.0,
+                    alpha(if k % 2 == 0 { main } else { sec }, 0.3),
+                );
+            }
+            for i in 0..5 {
+                let a = -rot * (1.2 + i as f32 * 0.3) + i as f32 * 1.3;
+                let p1 = pos + vec2(a.cos(), a.sin()) * r * 0.5;
+                let p2 = pos + vec2(a.cos(), a.sin()) * (r + 24.0);
+                draw_line(p1.x, p1.y, p2.x, p2.y, 3.0, alpha(sec, 0.35));
+            }
+            draw_poly(pos.x, pos.y, 4, r * 1.18, rot * 0.4, rgb(0.07, 0.05, 0.09));
+            draw_poly(pos.x, pos.y, 4, r * 1.0, rot * 0.4, rgb(0.2, 0.12, 0.25));
+            draw_circle(pos.x, pos.y, r * 0.72, rgb(0.04, 0.03, 0.06));
+            draw_circle(pos.x, pos.y, r * 0.6, alpha(main, 0.2));
+            orect(pos, r * 1.0, r * 0.28, ey, rgb(0.02, 0.02, 0.04));
+            let pupil = pos + eye_dir * r * 0.16;
+            draw_circle(pupil.x, pupil.y, r * 0.2, main);
+            draw_circle(pupil.x, pupil.y, r * 0.1, rgb(1.0, 0.9, 0.85));
+        }
+        BossKind::Eternum => {
+            // Corona solar con anillos y hexágonos concéntricos
+            for k in 0..3 {
+                let rr = r + 12.0 + k as f32 * 12.0;
+                for i in 0..12 {
+                    let a = rot * (1.4 - k as f32 * 0.3) + i as f32 * TAU / 12.0;
+                    let p = pos + vec2(a.cos(), a.sin()) * rr;
+                    draw_circle(
+                        p.x,
+                        p.y,
+                        if k == 0 { 5.0 } else { 3.2 },
+                        alpha(if k % 2 == 0 { main } else { sec }, 0.85),
+                    );
+                }
+            }
+            for i in 0..12 {
+                let a = -rot * 0.5 + i as f32 * TAU / 12.0;
+                let p1 = pos + vec2(a.cos(), a.sin()) * r * 0.9;
+                let p2 = pos + vec2(a.cos(), a.sin()) * (r + 40.0);
+                draw_line(p1.x, p1.y, p2.x, p2.y, 2.2, alpha(sec, 0.3));
+            }
+            draw_poly(pos.x, pos.y, 12, r * 1.12, -rot * 0.4, rgb(0.1, 0.08, 0.05));
+            draw_poly(pos.x, pos.y, 12, r * 1.0, -rot * 0.4, rgb(0.42, 0.34, 0.2));
+            draw_poly(pos.x, pos.y, 6, r * 0.84, rot * 0.6, rgb(0.62, 0.52, 0.3));
+            draw_poly(pos.x, pos.y, 6, r * 0.62, -rot * 0.6, rgb(0.12, 0.1, 0.07));
+            draw_circle(pos.x, pos.y, r * 0.52, alpha(main, 0.35));
+            draw_circle(pos.x, pos.y, r * 0.38, main);
+            draw_circle(pos.x, pos.y, r * 0.2, Color::new(1.0, 1.0, 1.0, 0.95));
+            draw_circle_lines(pos.x, pos.y, r * 0.76, 2.4, alpha(sec, 0.55));
+        }
     }
 
     if b.hit_flash > 0.0 {
@@ -3491,8 +5217,8 @@ fn draw_pickups(g: &Game, off: Vec2) {
         let bob = (pk.age * 4.0 + p.x * 0.05).sin() * 2.0;
         let pp = vec2(p.x, p.y + bob);
         match pk.kind {
-            PickupKind::Xp(v) => {
-                let r = (5.0 + (v * 0.42).min(4.0)).max(5.0);
+            PickupKind::Xp { xp, .. } => {
+                let r = (5.0 + (xp * 0.42).min(4.0)).max(5.0f32);
                 let ang = pk.age * 2.4;
                 // Halo
                 draw_circle(pp.x, pp.y, r * 2.1, alpha(cyan(), 0.14));
@@ -3582,8 +5308,8 @@ impl Game {
         };
 
         // Fondo exterior y arena
-        draw_city_backdrop(t);
-        draw_arena_bg(off);
+        draw_city_backdrop(self.zone, t);
+        draw_arena_bg(self.zone, off);
         draw_decals(self, off);
 
         // Recogibles y Nova por debajo de las entidades
@@ -3601,6 +5327,9 @@ impl Game {
                 EnemyKind::Drone => draw_drone(e, pos),
                 EnemyKind::Sentinel => draw_sentinel(e, pos),
                 EnemyKind::Shooter => draw_shooter(e, pos, ppos),
+                EnemyKind::Kamikaze => draw_kamikaze(e, pos),
+                EnemyKind::Sniper => draw_sniper(e, pos, ppos),
+                EnemyKind::Splitter => draw_splitter(e, pos),
             }
             draw_enemy_health(e, pos);
         }
@@ -3702,13 +5431,39 @@ impl Game {
         let cx = 552.0;
         if let Some(b) = &self.boss {
             let phase2 = b.hp <= b.max_hp * 0.5;
-            let col = if phase2 { orange() } else { magenta() };
-            text_centered(&self.bold, "NEXUS — IA DE REDES", cx, 52.0, 20.0, col);
-            let ratio = (b.hp / b.max_hp.max(1.0)).clamp(0.0, 1.0);
-            draw_bar(cx - 165.0, 62.0, 330.0, 16.0, ratio, col, rgb(0.12, 0.06, 0.12));
+            let phase3 = b.kind == BossKind::Eternum && b.hp <= b.max_hp * 0.28;
+            let col = if phase3 {
+                rgb(1.0, 0.95, 0.7)
+            } else {
+                boss_color(b.kind, phase2)
+            };
+            let role = match self.zone {
+                0 => "DE REDES",
+                1 => "DE CIUDADES",
+                2 => "DE FÁBRICAS",
+                3 => "DE LA SUPERFICIE",
+                _ => "COORDINADORA",
+            };
             text_centered(
                 &self.bold,
-                &if phase2 { "FASE 2 · SOBRECARGA".to_string() } else { "FASE 1".to_string() },
+                &format!("{} — IA {}", ZONES[self.zone].boss_name, role),
+                cx,
+                52.0,
+                18.0,
+                col,
+            );
+            let ratio = (b.hp / b.max_hp.max(1.0)).clamp(0.0, 1.0);
+            draw_bar(cx - 165.0, 62.0, 330.0, 16.0, ratio, col, rgb(0.12, 0.06, 0.12));
+            let phase_txt = if phase3 {
+                "FASE 3 · NÚCLEO CRÍTICO"
+            } else if phase2 {
+                "FASE 2 · SOBRECARGA"
+            } else {
+                "FASE 1"
+            };
+            text_centered(
+                &self.bold,
+                phase_txt,
                 cx,
                 75.0,
                 11.0,
@@ -3723,12 +5478,18 @@ impl Game {
                 alpha(dim(), 0.85),
             );
         } else {
+            let tw = zone_total_waves(self.zone);
             text_centered(
                 &self.bold,
-                &format!("OLEADA {} / {}", self.wave.min(TOTAL_WAVES), TOTAL_WAVES),
+                &format!(
+                    "{}  ·  OLEADA {} / {}",
+                    ZONES[self.zone].code,
+                    self.wave.min(tw),
+                    tw
+                ),
                 cx,
                 52.0,
-                21.0,
+                20.0,
                 Color::new(0.92, 0.95, 0.98, 0.98),
             );
             let ratio = if self.wave_time_total > 0.0 {
@@ -3831,15 +5592,46 @@ impl Game {
         }
 
         // Ayuda de controles discreta al pie de la arena
-        let hint = if self.autofire {
+        let hint = if self.touch_mode {
+            "IZQUIERDA mover  ·  DERECHA apuntar  ·  Sin apuntar: AUTO apunta al enemigo  ·  PAUSA abajo derecha"
+        } else if self.autofire {
             "WASD mover  ·  Ratón apuntar  ·  DISPARO AUTO [F]  ·  SHIFT dash  ·  ESC pausa"
         } else {
             "WASD mover  ·  Ratón apuntar  ·  CLIC IZQ / ESPACIO / J disparar  ·  F: AUTO  ·  SHIFT dash  ·  ESC pausa"
         };
-        let hw = text_width(&self.font, hint, 12.0);
+        let hint_size = if self.touch_mode { 11.5 } else { 12.0 };
+        let hw = text_width(&self.font, hint, hint_size);
         let hx = (W - hw) / 2.0;
         draw_rectangle(hx - 10.0, H - 33.0, hw + 20.0, 22.0, Color::new(0.02, 0.03, 0.045, 0.62));
-        text(&self.font, hint, hx, H - 17.0, 12.0, alpha(dim(), 0.85));
+        text(&self.font, hint, hx, H - 17.0, hint_size, alpha(dim(), 0.85));
+
+        // Transmisión de la IA al empezar la oleada
+        if self.banner_timer > 0.0 && !self.banner.is_empty() {
+            let a = (self.banner_timer / 0.5).min(1.0).clamp(0.0, 1.0);
+            let bw = 880.0;
+            let bx = (W - bw) / 2.0;
+            let by = 150.0;
+            let accent = zone_accent(self.zone);
+            draw_rectangle(bx, by, bw, 54.0, Color::new(0.02, 0.03, 0.045, 0.84 * a));
+            draw_rectangle(bx, by, 4.0, 54.0, alpha(accent, a));
+            draw_rectangle_lines(bx, by, bw, 54.0, 1.2, alpha(accent, 0.45 * a));
+            text(
+                &self.bold,
+                &format!("TRANSMISIÓN // {}", ZONES[self.zone].code),
+                bx + 18.0,
+                by + 19.0,
+                11.5,
+                alpha(accent, a * 0.95),
+            );
+            text(
+                &self.font,
+                &self.banner,
+                bx + 18.0,
+                by + 42.0,
+                15.0,
+                Color::new(0.9, 0.94, 0.98, a),
+            );
+        }
     }
 }
 
@@ -3849,7 +5641,7 @@ impl Game {
 
 impl Game {
     fn draw_title(&self, t: f32) {
-        draw_city_backdrop(t);
+        draw_city_backdrop(0, t);
         draw_rectangle(0.0, 0.0, W, H, Color::new(0.008, 0.012, 0.025, 0.34));
         // Scanlines sutiles
         for i in 0..60 {
@@ -3861,7 +5653,7 @@ impl Game {
 
         text_centered(
             &self.font,
-            "ARCHIVO DEL PROYECTO ZERO  //  AÑO 3799  //  SECTOR 01: NEXUS",
+            "ARCHIVO DEL PROYECTO ZERO  //  AÑO 3799  //  5 IA  ·  5 MISIONES",
             W / 2.0,
             92.0,
             16.0,
@@ -3929,13 +5721,14 @@ impl Game {
             alpha(rgb(0.82, 0.88, 0.94), 0.95),
         );
 
-        // Menú principal: Iniciar misión / Cómo jugar / Salir
+        // Menú principal: Iniciar misión / Misiones / Cómo jugar / Salir
         let pulse = 0.72 + 0.28 * (t * 3.4).sin();
         let mp = self.pointer();
         let (mx, my) = (mp.x, mp.y);
         let items = [
             ("INICIAR MISIÓN", yellow()),
-            ("CÓMO JUGAR", cyan()),
+            ("MISIONES", cyan()),
+            ("CÓMO JUGAR", green()),
             ("SALIR", rgb(1.0, 0.45, 0.42)),
         ];
         for (i, (label, accent)) in items.iter().enumerate() {
@@ -4000,16 +5793,16 @@ impl Game {
             &self.font,
             "W S / flechas o toque para elegir  ·  ENTER o CLIC para confirmar",
             W / 2.0,
-            626.0,
+            650.0,
             13.0,
             alpha(dim(), 0.85),
         );
 
         text_centered(
             &self.font,
-            "v0.4  ·  Zona 1 de 5  ·  Rust + Macroquad  ·  Web (WASM) y táctil",
+            "v0.5  ·  5 misiones  ·  5 jefes  ·  Rust + Macroquad  ·  Web (WASM) y táctil",
             W / 2.0,
-            688.0,
+            694.0,
             13.0,
             alpha(dim(), 0.65),
         );
@@ -4074,7 +5867,7 @@ impl Game {
             ("Clic izq. / Espacio / J", "Disparar (en modo manual)"),
             ("SHIFT", "Dash con invulnerabilidad breve"),
             ("ESC", "Pausa"),
-            ("1 / 2 / 3", "Elegir mejora al subir de nivel"),
+            ("1 / 2 / 3", "Elegir mejora entre oleadas"),
             ("1-4 · R · ENTER", "Tienda: comprar · renovar · seguir"),
         ];
         for (i, (k, v)) in rows.iter().enumerate() {
@@ -4088,7 +5881,7 @@ impl Game {
         text(&self.bold, "TÁCTIL (MÓVIL / TABLET)", lx, ty, 15.0, alpha(cyan(), 0.95));
         draw_wrapped(
             &self.font,
-            "Mitad izquierda: arrastra para moverte. Mitad derecha: toca o arrastra para apuntar. Con el disparo AUTO activado, ZERO ataca solo.",
+            "Mitad izquierda: arrastra para moverte. Mitad derecha: toca o arrastra para apuntar; si no tocas la derecha, ZERO apunta solo al enemigo más cercano. Botón de pausa abajo a la derecha. Juega en horizontal: si giras el móvil, la partida se pausa.",
             lx,
             ty + 24.0,
             540.0,
@@ -4103,7 +5896,7 @@ impl Game {
         text(&self.bold, "CÓMO SE JUEGA", rx, py + 112.0, 16.0, alpha(yellow(), 0.95));
         draw_wrapped(
             &self.font,
-            "El disparo automático viene activado: solo muévete y apunta con el ratón. Pulsa F si prefieres disparar tú mismo.",
+            "El disparo automático viene activado: solo muévete y apunta. En táctil, el auto-apuntado dispara al enemigo más cercano. Pulsa F si prefieres disparar tú mismo.",
             rx,
             py + 146.0,
             rw,
@@ -4113,7 +5906,7 @@ impl Game {
         );
         draw_wrapped(
             &self.font,
-            "Cada oleada dura 20-30 s. Los enemigos sueltan chatarra: recógela para subir de nivel y elegir 1 de 3 mejoras. Al terminar la oleada se abre la tienda para comprar armas y objetos.",
+            "Cada misión es una IA distinta con su mapa y su jefe: NEXUS, ATHENA, GENESIS, OBLIVION y ETERNUM. Cada zona tiene 4 oleadas y después a su jefe; entre oleadas se abre la tienda.",
             rx,
             py + 264.0,
             rw,
@@ -4123,7 +5916,7 @@ impl Game {
         );
         draw_wrapped(
             &self.font,
-            "La 4.ª oleada es el jefe NEXUS: dos fases, anillos de balas, drones y un núcleo que te persigue. Destrúyelo para liberar la Zona 1.",
+            "Recoge chatarra durante la oleada: sube tu nivel y te sirve para comprar. Al terminar la oleada eliges 1 de 3 mejoras de nivel y compras armas u objetos en la tienda, sin interrumpir el combate. Al derrotar a un jefe desbloqueas la siguiente misión; tu progreso se guarda.",
             rx,
             py + 404.0,
             rw,
@@ -4146,7 +5939,7 @@ impl Game {
     fn draw_intro(&self, i: usize, t: f32) {
         let idx = i.min(INTRO_PAGES.len() - 1);
         let headings = ["EL DESPERTAR", "LA REBELIÓN DE LAS IA", "PROTOCOLO ZERO"];
-        draw_city_backdrop(t);
+        draw_city_backdrop(0, t);
         dim_screen(0.62);
         for k in 0..60 {
             draw_rectangle(0.0, k as f32 * 12.0, W, 1.0, Color::new(0.0, 0.0, 0.0, 0.07));
@@ -4232,7 +6025,7 @@ impl Game {
         let title_pulse = 0.88 + 0.12 * (t * 4.0).sin();
         text_centered(
             &self.bold,
-            "MEJORA DE SISTEMA",
+            "MEJORA DE NIVEL",
             W / 2.0,
             92.0,
             42.0,
@@ -4240,11 +6033,14 @@ impl Game {
         );
         let sub = if self.pending_levels > 1 {
             format!(
-                "NIVEL {}  ·  Elige una mejora ({} pendientes)",
+                "NIVEL {}  ·  Elige una mejora para la próxima oleada ({} pendientes)",
                 self.player.level, self.pending_levels
             )
         } else {
-            format!("NIVEL {}  ·  Elige una mejora", self.player.level)
+            format!(
+                "NIVEL {}  ·  Elige una mejora para la próxima oleada",
+                self.player.level
+            )
         };
         text_centered(&self.font, &sub, W / 2.0, 128.0, 18.0, alpha(dim(), 0.95));
 
@@ -4326,7 +6122,7 @@ impl Game {
 
         text_centered(
             &self.font,
-            "Haz clic en una carta o pulsa 1 / 2 / 3",
+            "Mejora de nivel entre oleadas  ·  Haz clic en una carta o pulsa 1 / 2 / 3",
             W / 2.0,
             614.0,
             15.0,
@@ -4377,16 +6173,22 @@ impl Game {
             alpha(dim(), 0.95),
         );
 
+        let tw = zone_total_waves(self.zone);
         text(
             &self.bold,
-            &format!("OLEADA {} COMPLETADA", self.wave.min(TOTAL_WAVES)),
+            &format!(
+                "{}  ·  OLEADA {} / {} COMPLETADA",
+                ZONES[self.zone].code,
+                self.wave.min(tw),
+                tw
+            ),
             60.0,
             140.0,
-            17.0,
+            16.0,
             cyan(),
         );
-        let next_txt = if self.wave + 1 >= TOTAL_WAVES {
-            "SIGUIENTE: JEFE NEXUS".to_string()
+        let next_txt = if self.wave + 1 >= tw {
+            format!("SIGUIENTE: {}", ZONES[self.zone].boss_name)
         } else {
             format!("SIGUIENTE: OLEADA {}", self.wave + 1)
         };
@@ -4396,7 +6198,7 @@ impl Game {
             1220.0,
             140.0,
             17.0,
-            if self.wave + 1 >= TOTAL_WAVES { magenta() } else { alpha(dim(), 0.95) },
+            if self.wave + 1 >= tw { magenta() } else { alpha(dim(), 0.95) },
         );
         // Chatarra disponible en el centro
         let scrap_str = format!("CHATARRA: {:.0}", self.scrap.floor());
@@ -4536,7 +6338,7 @@ impl Game {
         }
         text_centered(
             &self.font,
-            "Clic o teclas 1-4 para comprar  ·  R para renovar  ·  ENTER para continuar",
+            "Clic o toque en una carta para comprar  ·  teclas 1-4  ·  R renovar  ·  ENTER siguiente",
             W / 2.0,
             686.0,
             12.0,
@@ -4548,32 +6350,102 @@ impl Game {
         dim_screen(0.72);
         panel(
             340.0,
-            170.0,
+            118.0,
             600.0,
-            370.0,
-            Color::new(0.035, 0.05, 0.072, 0.96),
+            490.0,
+            Color::new(0.035, 0.05, 0.072, 0.97),
             alpha(cyan(), 0.45),
         );
-        draw_rectangle(340.0, 170.0, 600.0, 4.0, cyan());
-        text_centered(&self.bold, "PAUSA", W / 2.0, 250.0, 64.0, cyan());
-        let pulse = 0.75 + 0.25 * (t * 3.0).sin();
+        draw_rectangle(340.0, 118.0, 600.0, 4.0, cyan());
+        text_centered(&self.bold, "PAUSA", W / 2.0, 188.0, 52.0, cyan());
         text_centered(
-            &self.bold,
-            "ENTER / ESC para reanudar",
+            &self.font,
+            &format!(
+                "{}  ·  jefe: {}  ·  oleada {} / {}",
+                ZONES[self.zone].code,
+                ZONES[self.zone].boss_name,
+                self.wave.min(zone_total_waves(self.zone)),
+                zone_total_waves(self.zone)
+            ),
             W / 2.0,
-            300.0,
-            22.0,
-            alpha(yellow(), pulse),
+            220.0,
+            14.5,
+            alpha(dim(), 0.92),
         );
-        draw_line(390.0, 326.0, 890.0, 326.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.12));
+        if PORTRAIT_STORE.load(Ordering::SeqCst) {
+            let pulse = 0.7 + 0.3 * (t * 4.0).sin();
+            text_centered(
+                &self.bold,
+                "GIRA EL TELÉFONO A HORIZONTAL PARA JUGAR",
+                W / 2.0,
+                248.0,
+                16.0,
+                alpha(yellow(), pulse),
+            );
+        }
+        let mp = self.pointer();
+        let (mx, my) = (mp.x, mp.y);
+        let labels: [(&str, Color); 3] = [
+            ("CONTINUAR", cyan()),
+            ("REINICIAR MISIÓN", yellow()),
+            ("VOLVER AL TÍTULO", rgb(1.0, 0.5, 0.45)),
+        ];
+        for (i, (label, accent)) in labels.iter().enumerate() {
+            let (x, y, w, h) = pause_button_rect(i);
+            let hover = in_rect(mx, my, x, y, w, h);
+            panel(
+                x,
+                y,
+                w,
+                h,
+                if hover {
+                    Color::new(
+                        0.06 + accent.r * 0.12,
+                        0.08 + accent.g * 0.12,
+                        0.11 + accent.b * 0.12,
+                        0.98,
+                    )
+                } else {
+                    rgb(0.045, 0.06, 0.085)
+                },
+                if hover {
+                    *accent
+                } else {
+                    alpha(*accent, 0.42)
+                },
+            );
+            draw_rectangle(
+                x,
+                y,
+                5.0,
+                h,
+                if hover { *accent } else { alpha(*accent, 0.6) },
+            );
+            text_centered(
+                &self.bold,
+                label,
+                x + w / 2.0,
+                y + 31.0,
+                20.0,
+                if hover { *accent } else { rgb(0.86, 0.91, 0.96) },
+            );
+        }
+        draw_line(390.0, 466.0, 890.0, 466.0, 1.0, Color::new(1.0, 1.0, 1.0, 0.12));
         let lines = [
-            "WASD / Flechas — mover",
-            "Ratón — apuntar   ·   Clic izq. / Espacio / J — disparar",
-            "SHIFT — dash   ·   La Onda Nova es automática",
-            "Cada oleada termina en la tienda; tras la 3ª llega NEXUS.",
+            "WASD/Flechas o joystick izquierdo — mover",
+            "Ratón o mitad derecha — apuntar (AUTO apunta al enemigo)",
+            "SHIFT — dash  ·  F — disparo AUTO / MANUAL  ·  ESC o botón — pausa",
+            "Cada zona: 4 oleadas y su jefe. Tras el jefe, su fragmento de memoria.",
         ];
         for (i, l) in lines.iter().enumerate() {
-            text_centered(&self.font, l, W / 2.0, 366.0 + i as f32 * 34.0, 17.0, alpha(dim(), 0.95));
+            text_centered(
+                &self.font,
+                l,
+                W / 2.0,
+                490.0 + i as f32 * 26.0,
+                14.5,
+                alpha(dim(), 0.95),
+            );
         }
     }
 
@@ -4583,7 +6455,10 @@ impl Game {
         text_centered(&self.bold, "SEÑAL PERDIDA", W / 2.0, 218.0, 72.0, red());
         text_centered(
             &self.font,
-            "ZERO ha sido desactivado. La red de NEXUS sigue en pie.",
+            &format!(
+                "ZERO ha sido desactivado. {} sigue en pie.",
+                ZONES[self.zone].boss_name
+            ),
             W / 2.0,
             264.0,
             22.0,
@@ -4598,11 +6473,12 @@ impl Game {
             Color::new(0.035, 0.045, 0.065, 0.95),
             alpha(red(), 0.4),
         );
+        let tw = zone_total_waves(self.zone);
         let stats = [
             ("Tiempo", fmt_time(self.elapsed)),
             ("Bajas", format!("{}", self.kills)),
             ("Nivel", format!("{}", self.player.level)),
-            ("Oleada", format!("{}/{}", self.wave.min(TOTAL_WAVES), TOTAL_WAVES)),
+            ("Oleada", format!("{}/{}", self.wave.min(tw), tw)),
         ];
         for (i, (k, v)) in stats.iter().enumerate() {
             let cx = 400.0 + i as f32 * 128.0;
@@ -4613,10 +6489,10 @@ impl Game {
         let pulse = 0.72 + 0.28 * (t * 3.4).sin();
         text_centered(
             &self.bold,
-            "ENTER / CLIC para reiniciar la misión",
+            "ENTER / CLIC o TOQUE para reiniciar la misión",
             W / 2.0,
             490.0,
-            24.0,
+            23.0,
             alpha(yellow(), pulse),
         );
         text_centered(
@@ -4627,71 +6503,570 @@ impl Game {
             16.0,
             alpha(dim(), 0.8),
         );
+        text_centered(
+            &self.font,
+            &format!(
+                "Misión actual: {}  ·  {}",
+                ZONES[self.zone].code,
+                ZONES[self.zone].sector
+            ),
+            W / 2.0,
+            562.0,
+            14.0,
+            alpha(dim(), 0.7),
+        );
     }
 
     fn draw_victory(&self, t: f32) {
-        dim_screen(0.82);
+        let z = &ZONES[self.zone];
+        let accent = zone_accent(self.zone);
+        dim_screen(0.86);
         draw_rectangle(0.0, 0.0, W, 170.0, Color::new(0.03, 0.22, 0.3, 0.2));
         // Resplandor tras el título
         for i in (1..=5).rev() {
-            draw_ellipse(W / 2.0, 118.0, 190.0 + i as f32 * 46.0, 28.0 + i as f32 * 12.0, 0.0, alpha(cyan(), 0.035));
+            draw_ellipse(
+                W / 2.0,
+                104.0,
+                190.0 + i as f32 * 46.0,
+                26.0 + i as f32 * 11.0,
+                0.0,
+                alpha(accent, 0.035),
+            );
         }
-        text_centered(&self.bold, "NEXUS DESTRUIDO", W / 2.0, 132.0, 58.0, cyan());
-        text_centered(
-            &self.bold,
-            "ZONA 1 COMPLETADA  ·  FRAGMENTO DE MEMORIA RECUPERADO",
-            W / 2.0,
-            170.0,
-            18.0,
-            yellow(),
-        );
+        let final_zone = self.zone + 1 >= ZONE_COUNT;
+        let title = if final_zone {
+            "ETERNUM DESTRUIDO".to_string()
+        } else {
+            format!("{} DESTRUIDO", z.boss_name)
+        };
+        text_centered(&self.bold, &title, W / 2.0, 104.0, 50.0, accent);
+        let sub = if final_zone {
+            format!(
+                "CAMPAÑA COMPLETADA  ·  LAS 5 IA EN SILENCIO  ·  {} BAJAS",
+                self.kills
+            )
+        } else {
+            format!(
+                "ZONA {} COMPLETADA  ·  FRAGMENTO DE MEMORIA RECUPERADO",
+                self.zone + 1
+            )
+        };
+        text_centered(&self.bold, &sub, W / 2.0, 140.0, 16.0, yellow());
 
         panel(
-            160.0,
-            198.0,
-            960.0,
-            252.0,
-            Color::new(0.035, 0.05, 0.072, 0.95),
-            alpha(cyan(), 0.4),
+            150.0,
+            168.0,
+            980.0,
+            446.0,
+            Color::new(0.035, 0.05, 0.072, 0.96),
+            alpha(accent, 0.4),
         );
-        draw_rectangle(160.0, 198.0, 960.0, 3.0, cyan());
-        draw_poly(188.0, 224.0, 4, 6.0, 0.0, yellow());
-        text(&self.font, "FRAGMENTO DE MEMORIA — NEXUS", 202.0, 230.0, 13.0, alpha(yellow(), 0.9));
+        draw_rectangle(150.0, 168.0, 980.0, 3.0, accent);
+        draw_poly(182.0, 196.0, 4, 6.0, 0.0, yellow());
+        text(
+            &self.font,
+            &format!("FRAGMENTO DE MEMORIA — {}", z.code),
+            196.0,
+            202.0,
+            13.0,
+            alpha(yellow(), 0.9),
+        );
         draw_wrapped_centered(
             &self.font,
-            VICTORY_LORE,
+            z.lore,
             W / 2.0,
-            278.0,
-            860.0,
-            22.0,
-            34.0,
+            234.0,
+            890.0,
+            18.5,
+            28.0,
             rgb(0.9, 0.94, 0.98),
         );
 
         let stats = format!(
-            "Tiempo {}   ·   Bajas {}   ·   Nivel {}   ·   Zona 1 / 5",
+            "Tiempo {}  ·  Bajas {}  ·  Nivel {}  ·  Zona {} / {}",
             fmt_time(self.elapsed),
             self.kills,
-            self.player.level
+            self.player.level,
+            self.zone + 1,
+            ZONE_COUNT
         );
-        text_centered(&self.bold, &stats, W / 2.0, 492.0, 20.0, rgb(0.92, 0.95, 0.98));
+        text_centered(&self.bold, &stats, W / 2.0, 640.0, 18.0, rgb(0.92, 0.95, 0.98));
+        let pulse = 0.72 + 0.28 * (t * 3.2).sin();
+        let prompt = if final_zone {
+            "ENTER / CLIC o TOQUE para volver al título"
+        } else {
+            "ENTER / CLIC o TOQUE para continuar"
+        };
+        text_centered(
+            &self.bold,
+            prompt,
+            W / 2.0,
+            676.0,
+            22.0,
+            alpha(yellow(), pulse),
+        );
         text_centered(
             &self.font,
-            "Próximas zonas: ATHENA, GENESIS, OBLIVION y ETERNUM.",
+            if final_zone {
+                "ZERO abrió las compuertas. Los humanos vuelven a la superficie."
+            } else {
+                "Próxima misión disponible en MISIONES."
+            },
             W / 2.0,
-            526.0,
+            704.0,
+            13.0,
+            alpha(dim(), 0.72),
+        );
+    }
+
+    fn draw_zoneclear(&self, t: f32) {
+        let z = &ZONES[self.zone];
+        let accent = zone_accent(self.zone);
+        dim_screen(0.82);
+        draw_rectangle(0.0, 0.0, W, 160.0, Color::new(0.03, 0.22, 0.3, 0.16));
+        for i in (1..=5).rev() {
+            draw_ellipse(
+                W / 2.0,
+                92.0,
+                190.0 + i as f32 * 46.0,
+                26.0 + i as f32 * 11.0,
+                0.0,
+                alpha(accent, 0.035),
+            );
+        }
+        text_centered(&self.bold, "MISIÓN COMPLETADA", W / 2.0, 86.0, 44.0, accent);
+        text_centered(
+            &self.bold,
+            &format!(
+                "{} DESTRUIDO  ·  IA {} EN SILENCIO  ·  FRAGMENTO DE MEMORIA RECUPERADO",
+                z.boss_name, z.code
+            ),
+            W / 2.0,
+            124.0,
             16.0,
+            yellow(),
+        );
+
+        panel(
+            150.0,
+            166.0,
+            980.0,
+            320.0,
+            Color::new(0.035, 0.05, 0.072, 0.96),
+            alpha(accent, 0.4),
+        );
+        draw_rectangle(150.0, 166.0, 980.0, 3.0, accent);
+        draw_poly(182.0, 194.0, 4, 6.0, 0.0, yellow());
+        text(
+            &self.font,
+            &format!("FRAGMENTO DE MEMORIA — {}", z.code),
+            196.0,
+            200.0,
+            13.0,
+            alpha(yellow(), 0.9),
+        );
+        draw_wrapped_centered(
+            &self.font,
+            z.lore,
+            W / 2.0,
+            236.0,
+            880.0,
+            19.0,
+            29.0,
+            rgb(0.9, 0.94, 0.98),
+        );
+
+        let next = if self.zone + 1 < ZONE_COUNT {
+            format!(
+                "Próxima misión: {} — {}",
+                ZONES[self.zone + 1].code,
+                ZONES[self.zone + 1].boss_name
+            )
+        } else {
+            "Campaña completada".to_string()
+        };
+        text_centered(&self.bold, &next, W / 2.0, 524.0, 20.0, rgb(0.94, 0.97, 1.0));
+        let stats = format!(
+            "Tiempo {}  ·  Bajas {}  ·  Nivel {}  ·  Zona {} / {}",
+            fmt_time(self.elapsed),
+            self.kills,
+            self.player.level,
+            self.zone + 1,
+            ZONE_COUNT
+        );
+        text_centered(&self.font, &stats, W / 2.0, 556.0, 15.0, alpha(dim(), 0.92));
+        text_centered(
+            &self.font,
+            "Conservas tus armas, objetos y nivel para la siguiente misión.",
+            W / 2.0,
+            584.0,
+            14.0,
+            alpha(dim(), 0.8),
+        );
+        let pulse = 0.72 + 0.28 * (t * 3.2).sin();
+        text_centered(
+            &self.bold,
+            "ENTER / CLIC o TOQUE para continuar",
+            W / 2.0,
+            648.0,
+            24.0,
+            alpha(yellow(), pulse),
+        );
+        text_centered(
+            &self.font,
+            "ESC — volver al título",
+            W / 2.0,
+            682.0,
+            13.0,
+            alpha(dim(), 0.65),
+        );
+    }
+
+    fn draw_missions(&self, t: f32) {
+        draw_city_backdrop(0, t);
+        draw_rectangle(0.0, 0.0, W, H, Color::new(0.008, 0.012, 0.025, 0.55));
+        for k in 0..60 {
+            draw_rectangle(0.0, k as f32 * 12.0, W, 1.0, Color::new(0.0, 0.0, 0.0, 0.07));
+        }
+        text_centered(
+            &self.font,
+            "ARCHIVO DE MISIONES  //  CAMPAÑA ZERO",
+            W / 2.0,
+            44.0,
+            14.0,
+            alpha(cyan(), 0.82),
+        );
+        text_centered(
+            &self.bold,
+            "ELIGE TU OBJETIVO",
+            W / 2.0,
+            86.0,
+            36.0,
+            rgb(0.93, 0.97, 1.0),
+        );
+        text_centered(
+            &self.font,
+            "Cinco IA controlan la Tierra. Derrota a cada una en su sector para desbloquear la siguiente.",
+            W / 2.0,
+            112.0,
+            14.0,
+            alpha(dim(), 0.92),
+        );
+
+        let mp = self.pointer();
+        let (mx, my) = (mp.x, mp.y);
+        for i in 0..ZONE_COUNT {
+            let z = &ZONES[i];
+            let accent = zone_accent(i);
+            let (x, y, w, h) = mission_card_rect(i);
+            let locked = i >= self.unlocked;
+            let done = i + 1 < self.unlocked;
+            let selected = i == self.mission_sel;
+            let hover = in_rect(mx, my, x, y, w, h);
+            if selected {
+                draw_rectangle(x - 4.0, y - 4.0, w + 8.0, h + 8.0, alpha(accent, 0.12));
+            }
+            let fill = if selected {
+                Color::new(
+                    0.05 + accent.r * 0.09,
+                    0.065 + accent.g * 0.09,
+                    0.085 + accent.b * 0.09,
+                    0.98,
+                )
+            } else {
+                Color::new(0.035, 0.048, 0.068, 0.96)
+            };
+            draw_rectangle(x + 6.0, y + 7.0, w, h, Color::new(0.0, 0.0, 0.0, 0.42));
+            draw_rectangle(x, y, w, h, fill);
+            draw_rectangle(x, y, w, 5.0, if locked { alpha(dim(), 0.4) } else { accent });
+            draw_rectangle_lines(
+                x,
+                y,
+                w,
+                h,
+                if selected || hover { 2.8 } else { 1.8 },
+                if locked {
+                    alpha(dim(), 0.3)
+                } else if selected {
+                    accent
+                } else {
+                    alpha(accent, if hover { 0.75 } else { 0.4 })
+                },
+            );
+            let ix = x + w / 2.0;
+            text(
+                &self.bold,
+                &format!("MISIÓN {:02}", i + 1),
+                x + 16.0,
+                y + 30.0,
+                12.0,
+                alpha(if locked { dim() } else { accent }, 0.95),
+            );
+            let (state_txt, state_col) = if done {
+                ("COMPLETADA", green())
+            } else if locked {
+                ("BLOQUEADA", alpha(dim(), 0.7))
+            } else {
+                ("DISPONIBLE", yellow())
+            };
+            let stw = text_width(&self.bold, state_txt, 10.5);
+            text(
+                &self.bold,
+                state_txt,
+                x + w - 14.0 - stw,
+                y + 30.0,
+                10.5,
+                state_col,
+            );
+
+            text_centered(
+                &self.bold,
+                z.code,
+                ix,
+                y + 78.0,
+                32.0,
+                if locked {
+                    alpha(dim(), 0.65)
+                } else {
+                    accent
+                },
+            );
+            draw_line(x + 20.0, y + 92.0, x + w - 20.0, y + 92.0, 1.2, alpha(accent, 0.3));
+            draw_wrapped_centered(
+                &self.font,
+                z.sector,
+                ix,
+                y + 112.0,
+                w - 26.0,
+                11.5,
+                16.0,
+                alpha(dim(), 0.95),
+            );
+
+            // Jefe del sector
+            let jy = y + 152.0;
+            text_centered(
+                &self.font,
+                "JEFE DE SECTOR",
+                ix,
+                jy,
+                10.5,
+                alpha(dim(), 0.75),
+            );
+            draw_wrapped_centered(
+                &self.bold,
+                z.boss_name,
+                ix,
+                jy + 24.0,
+                w - 26.0,
+                16.0,
+                20.0,
+                if locked {
+                    alpha(dim(), 0.65)
+                } else {
+                    rgb(0.95, 0.97, 1.0)
+                },
+            );
+
+            // Breve informe (primer párrafo)
+            let brief = z.briefing.split("\n\n").next().unwrap_or(z.briefing);
+            draw_wrapped(
+                &self.font,
+                brief,
+                x + 16.0,
+                y + 222.0,
+                w - 32.0,
+                12.0,
+                17.0,
+                alpha(rgb(0.78, 0.84, 0.9), if locked { 0.5 } else { 0.94 }),
+            );
+
+            let foot = if locked {
+                "Completa la misión anterior".to_string()
+            } else {
+                format!("{} oleadas + jefe", z.waves)
+            };
+            text_centered(
+                &self.font,
+                &foot,
+                ix,
+                y + h - 52.0,
+                11.5,
+                alpha(if locked { dim() } else { accent }, 0.9),
+            );
+            if !locked {
+                let pb = 0.7 + 0.3 * (t * 3.5).sin();
+                text_centered(
+                    &self.bold,
+                    if selected {
+                        "ENTER / TOQUE: JUGAR"
+                    } else {
+                        "TOCA PARA ELEGIR"
+                    },
+                    ix,
+                    y + h - 22.0,
+                    12.5,
+                    alpha(
+                        if selected { yellow() } else { dim() },
+                        if selected { pb } else { 0.75 },
+                    ),
+                );
+            }
+        }
+
+        if self.missions_msg_timer > 0.0 && !self.missions_msg.is_empty() {
+            text_centered(&self.bold, &self.missions_msg, W / 2.0, 592.0, 17.0, red());
+        } else {
+            text_centered(
+                &self.font,
+                "1-5 para elegir directo  ·  A / D o flechas para moverte  ·  ENTER o toque para desplegar",
+                W / 2.0,
+                592.0,
+                13.0,
+                alpha(dim(), 0.8),
+            );
+        }
+
+        // Botón volver
+        let (bx, by, bw, bh) = mission_back_rect();
+        let hb = in_rect(mx, my, bx, by, bw, bh);
+        panel(
+            bx,
+            by,
+            bw,
+            bh,
+            if hb { rgb(0.1, 0.13, 0.18) } else { rgb(0.045, 0.06, 0.085) },
+            if hb { cyan() } else { alpha(cyan(), 0.4) },
+        );
+        text_centered(
+            &self.bold,
+            "VOLVER AL TÍTULO",
+            bx + bw / 2.0,
+            by + 31.0,
+            18.0,
+            if hb { cyan() } else { rgb(0.82, 0.88, 0.94) },
+        );
+        text_centered(
+            &self.font,
+            "ESC — volver",
+            W / 2.0,
+            700.0,
+            12.0,
+            alpha(dim(), 0.7),
+        );
+    }
+
+    fn draw_briefing(&self, zone: usize, t: f32) {
+        let z = &ZONES[zone.min(ZONE_COUNT - 1)];
+        let accent = zone_accent(zone.min(ZONE_COUNT - 1));
+        draw_city_backdrop(zone.min(ZONE_COUNT - 1), t);
+        dim_screen(0.62);
+        for k in 0..60 {
+            draw_rectangle(0.0, k as f32 * 12.0, W, 1.0, Color::new(0.0, 0.0, 0.0, 0.07));
+        }
+        text_centered(
+            &self.font,
+            "TRANSMISIÓN ENTRANTE  //  INFORME DE MISIÓN",
+            W / 2.0,
+            52.0,
+            14.0,
+            alpha(accent, 0.85),
+        );
+        panel(
+            160.0,
+            72.0,
+            960.0,
+            560.0,
+            Color::new(0.03, 0.045, 0.065, 0.95),
+            alpha(accent, 0.42),
+        );
+        draw_rectangle(160.0, 72.0, 960.0, 4.0, accent);
+        draw_rectangle_lines(160.0, 72.0, 34.0, 34.0, 2.0, alpha(accent, 0.6));
+        draw_rectangle_lines(1086.0, 594.0, 34.0, 34.0, 2.0, alpha(accent, 0.6));
+
+        text(
+            &self.bold,
+            &format!("MISIÓN {:02} / {:02}", zone + 1, ZONE_COUNT),
+            196.0,
+            122.0,
+            16.0,
+            alpha(accent, 0.95),
+        );
+        text_right(&self.font, z.sector, 1084.0, 122.0, 13.0, alpha(dim(), 0.9));
+        text_centered(
+            &self.bold,
+            &format!("OBJETIVO: {}", z.code),
+            W / 2.0,
+            178.0,
+            44.0,
+            accent,
+        );
+        text_centered(
+            &self.bold,
+            &format!("JEFE DE SECTOR: {}", z.boss_name),
+            W / 2.0,
+            216.0,
+            20.0,
+            rgb(0.95, 0.97, 1.0),
+        );
+        draw_line(260.0, 238.0, W - 260.0, 238.0, 1.4, alpha(accent, 0.32));
+        draw_wrapped_centered(
+            &self.font,
+            z.briefing,
+            W / 2.0,
+            276.0,
+            800.0,
+            20.0,
+            31.0,
+            rgb(0.9, 0.94, 0.98),
+        );
+
+        let info = format!(
+            "{} oleadas de combate  ·  jefe final: {}  ·  recompensa: fragmento de memoria",
+            z.waves, z.boss_name
+        );
+        text_centered(&self.font, &info, W / 2.0, 520.0, 15.0, alpha(accent, 0.92));
+        text_centered(
+            &self.font,
+            "Recoge chatarra en la oleada; al terminarla eliges tus mejoras de nivel y compras en la tienda.",
+            W / 2.0,
+            548.0,
+            14.0,
+            alpha(dim(), 0.9),
+        );
+        text_centered(
+            &self.font,
+            "TÁCTIL: joystick izquierdo para moverte; derecha apunta (o auto-apuntado). Botón de pausa abajo a la derecha.",
+            W / 2.0,
+            574.0,
+            13.5,
             alpha(dim(), 0.82),
+        );
+        text_centered(
+            &self.font,
+            "PC: WASD mover · ratón apuntar · SHIFT dash · F AUTO/MANUAL · ESC pausa",
+            W / 2.0,
+            598.0,
+            12.5,
+            alpha(dim(), 0.65),
         );
 
         let pulse = 0.72 + 0.28 * (t * 3.2).sin();
         text_centered(
             &self.bold,
-            "ENTER / CLIC para volver al título",
+            "ENTER / CLIC o TOQUE para desplegar",
             W / 2.0,
-            606.0,
+            676.0,
             24.0,
             alpha(yellow(), pulse),
+        );
+        text_centered(
+            &self.font,
+            "ESC — volver al título",
+            W / 2.0,
+            704.0,
+            13.0,
+            alpha(dim(), 0.65),
         );
     }
 }
