@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#000000">
+    <title>ZERO: El Último Protocolo</title>
+    <style>
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #000;
+            touch-action: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        #glcanvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+            outline: none;
+            background: #000;
+        }
+        #loading {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            background: #05070c;
+            color: #6fe3ff;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            z-index: 10;
+            transition: opacity 0.5s ease;
+            pointer-events: none;
+        }
+        #loading .logo {
+            font-size: clamp(48px, 12vw, 120px);
+            font-weight: 800;
+            letter-spacing: 0.06em;
+            color: #eaf7ff;
+            text-shadow: 0 0 28px rgba(80, 210, 255, 0.55);
+        }
+        #loading .sub {
+            font-size: clamp(13px, 2.4vw, 18px);
+            color: #6fe3ff;
+            letter-spacing: 0.12em;
+        }
+        #loading .msg {
+            font-size: clamp(12px, 2vw, 14px);
+            color: #8fa3b8;
+        }
+        #loading.hidden {
+            opacity: 0;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="glcanvas" tabindex="1"></canvas>
+    <div id="loading">
+        <div class="logo">ZERO</div>
+        <div class="sub">EL ÚLTIMO PROTOCOLO</div>
+        <div class="msg" id="loading-msg">Cargando…</div>
+    </div>
+
+    <script src="mq_js_bundle.js"></script>
+    <script>
+        load("zero_el_ultimo_protocolo.wasm");
+
+        // Oculta la pantalla de carga cuando el módulo WASM ya está activo
+        (function () {
+            var tries = 0;
+            var timer = setInterval(function () {
+                tries++;
+                if (typeof wasm_exports !== "undefined" && wasm_exports && typeof wasm_exports.main === "function") {
+                    clearInterval(timer);
+                    var el = document.getElementById("loading");
+                    if (el) {
+                        el.classList.add("hidden");
+                        setTimeout(function () { el.style.display = "none"; }, 600);
+                    }
+                    var c = document.getElementById("glcanvas");
+                    if (c) c.focus();
+                } else if (tries > 90) {
+                    clearInterval(timer);
+                    var m = document.getElementById("loading-msg");
+                    if (m) m.textContent = "No se pudo cargar el juego. Recarga la página o usa un navegador con WebGL.";
+                }
+            }, 100);
+        })();
+    </script>
+</body>
+</html>

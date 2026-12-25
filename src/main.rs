@@ -928,6 +928,13 @@ struct Game {
     autofire: bool,
     menu_sel: usize,
     show_help: bool,
+    show_bye: bool,
+    // Controles táctiles (móvil / tablet)
+    touch_pointer: Option<Vec2>,
+    touch_aim: Option<Vec2>,
+    touch_move_id: Option<u64>,
+    touch_move_origin: Vec2,
+    touch_move_vec: Vec2,
     // Hooks de desarrollo (no activos en juego normal)
     dev_auto: bool,
     auto_wait: f32,
@@ -1007,6 +1014,12 @@ impl Game {
             autofire: true,
             menu_sel: 0,
             show_help: false,
+            show_bye: false,
+            touch_pointer: None,
+            touch_aim: None,
+            touch_move_id: None,
+            touch_move_origin: Vec2::ZERO,
+            touch_move_vec: Vec2::ZERO,
             dev_auto: std::env::var("ZERO_DEV_AUTO").is_ok(),
             auto_wait: 0.0,
         };
@@ -1334,14 +1347,89 @@ impl Game {
     // Update
     // -----------------------------------------------------------------------
 
+    /// Posición del puntero en coordenadas virtuales: toque activo o ratón.
+    fn pointer(&self) -> Vec2 {
+        if self.screen != Screen::Playing {
+            if let Some(p) = self.touch_pointer {
+                return p;
+            }
+        }
+        if let Some(p) = self.touch_aim {
+            return p;
+        }
+        mouse_virtual()
+    }
+
+    /// Lee los toques de la pantalla: joystick de movimiento (mitad izquierda)
+    /// y punto de apuntado (mitad derecha).
+    fn poll_touch(&mut self) {
+        let list = touches();
+        let mut latest: Option<Vec2> = None;
+        let mut right: Option<Vec2> = None;
+        let mut left_start: Option<(u64, Vec2)> = None;
+        let mut move_pos: Option<Vec2> = None;
+        for t in &list {
+            let active = matches!(
+                t.phase,
+                TouchPhase::Started | TouchPhase::Moved | TouchPhase::Stationary
+            );
+            if !active {
+                continue;
+            }
+            let p = to_virtual(t.position.x, t.position.y);
+            latest = Some(p);
+            if p.x >= W * 0.5 {
+                right = Some(p);
+            } else if t.phase == TouchPhase::Started && left_start.is_none() {
+                left_start = Some((t.id, p));
+            }
+            if Some(t.id) == self.touch_move_id {
+                move_pos = Some(p);
+            }
+        }
+        self.touch_pointer = latest;
+        self.touch_aim = right;
+        if let Some(p) = move_pos {
+            let d = p - self.touch_move_origin;
+            let len = d.length();
+            let max_r = 62.0;
+            let v = if len > max_r { d * (max_r / len) } else { d };
+            self.touch_move_vec = v / max_r;
+        } else if self.touch_move_id.is_some() && left_start.is_none() {
+            // El dedo del joystick se levantó
+            self.touch_move_id = None;
+            self.touch_move_vec = Vec2::ZERO;
+        }
+        if self.touch_move_id.is_none() {
+            if let Some((id, p)) = left_start {
+                // Solo lo tratamos como joystick si no es un toque de menú
+                if self.screen == Screen::Playing {
+                    self.touch_move_id = Some(id);
+                    self.touch_move_origin = p;
+                    self.touch_move_vec = Vec2::ZERO;
+                }
+            }
+        }
+    }
+
     fn update(&mut self, dt: f32) {
+        self.poll_touch();
         match self.screen {
             Screen::Title => {
-                if self.show_help {
+                if self.show_bye {
+                    if tap_pressed()
+                        || is_key_pressed(KeyCode::Escape)
+                        || is_key_pressed(KeyCode::Enter)
+                        || is_key_pressed(KeyCode::Space)
+                    {
+                        self.show_bye = false;
+                        self.menu_sel = 0;
+                    }
+                } else if self.show_help {
                     if is_key_pressed(KeyCode::Escape)
                         || is_key_pressed(KeyCode::Enter)
                         || is_key_pressed(KeyCode::Space)
-                        || is_mouse_button_pressed(MouseButton::Left)
+                        || tap_pressed()
                     {
                         self.show_help = false;
                     }
@@ -1352,13 +1440,11 @@ impl Game {
                     if is_key_pressed(KeyCode::Down) || is_key_pressed(KeyCode::S) {
                         self.menu_sel = (self.menu_sel + 1) % 3;
                     }
-                    let (mx, my) = mouse_position();
+                    let mp = self.pointer();
                     let mut clicked: Option<usize> = None;
                     for i in 0..3 {
                         let (x, y, w, h) = title_button_rect(i);
-                        if in_rect(mx, my, x, y, w, h)
-                            && is_mouse_button_pressed(MouseButton::Left)
-                        {
+                        if in_rect(mp.x, mp.y, x, y, w, h) && tap_pressed() {
                             clicked = Some(i);
                         }
                     }
@@ -1369,7 +1455,14 @@ impl Game {
                         match i {
                             0 => self.screen = Screen::Intro(0),
                             1 => self.show_help = true,
-                            _ => std::process::exit(0),
+                            _ => {
+                                #[cfg(not(target_arch = "wasm32"))]
+                                std::process::exit(0);
+                                #[cfg(target_arch = "wasm32")]
+                                {
+                                    self.show_bye = true;
+                                }
+                            }
                         }
                     }
                 }
@@ -1377,7 +1470,7 @@ impl Game {
             Screen::Intro(i) => {
                 if is_key_pressed(KeyCode::Enter)
                     || is_key_pressed(KeyCode::Space)
-                    || is_mouse_button_pressed(MouseButton::Left)
+                    || tap_pressed()
                 {
                     if i + 1 < INTRO_PAGES.len() {
                         self.screen = Screen::Intro(i + 1);
@@ -1408,11 +1501,11 @@ impl Game {
                     picked = Some(1);
                 } else if is_key_pressed(KeyCode::Key3) {
                     picked = Some(2);
-                } else if is_mouse_button_pressed(MouseButton::Left) {
-                    let (mx, my) = mouse_position();
+                } else if tap_pressed() {
+                    let mp = self.pointer();
                     for i in 0..self.choices.len() {
                         let (x, y, w, h) = card_rect(i);
-                        if in_rect(mx, my, x, y, w, h) {
+                        if in_rect(mp.x, mp.y, x, y, w, h) {
                             picked = Some(i);
                             break;
                         }
@@ -1446,8 +1539,9 @@ impl Game {
                     do_reroll = true;
                 } else if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::Space) {
                     next_wave = true;
-                } else if is_mouse_button_pressed(MouseButton::Left) {
-                    let (mx, my) = mouse_position();
+                } else if tap_pressed() {
+                    let mp = self.pointer();
+                    let (mx, my) = (mp.x, mp.y);
                     for i in 0..self.offers.len() {
                         let (x, y, w, h) = shop_card_rect(i);
                         if in_rect(mx, my, x, y, w, h) {
@@ -1490,7 +1584,7 @@ impl Game {
             Screen::GameOver => {
                 if is_key_pressed(KeyCode::Enter)
                     || is_key_pressed(KeyCode::Space)
-                    || is_mouse_button_pressed(MouseButton::Left)
+                    || tap_pressed()
                 {
                     self.start_run();
                 } else if is_key_pressed(KeyCode::Escape) {
@@ -1503,7 +1597,7 @@ impl Game {
                 if is_key_pressed(KeyCode::Enter)
                     || is_key_pressed(KeyCode::Space)
                     || is_key_pressed(KeyCode::Escape)
-                    || is_mouse_button_pressed(MouseButton::Left)
+                    || tap_pressed()
                 {
                     self.menu_sel = 0;
                     self.show_help = false;
@@ -1726,6 +1820,10 @@ impl Game {
         if dir.length_squared() > 0.0 {
             dir = dir.normalize();
         }
+        // Joystick táctil (mitad izquierda de la pantalla)
+        if self.touch_move_vec.length() > 0.15 {
+            dir = self.touch_move_vec.normalize();
+        }
 
         // Modo de desarrollo ZERO_DEV_AUTO: busca chatarra y luego orbita el centro
         if self.dev_auto {
@@ -1795,11 +1893,23 @@ impl Game {
         self.player.pos.x = self.player.pos.x.clamp(PLAY_X0 + radius, PLAY_X1 - radius);
         self.player.pos.y = self.player.pos.y.clamp(PLAY_Y0 + radius, PLAY_Y1 - radius);
 
-        // Apuntado con el ratón
-        let (mx, my) = mouse_position();
-        let aim_vec = vec2(mx, my) - self.player.pos;
-        if aim_vec.length_squared() > 16.0 {
-            self.player.facing = aim_vec.normalize();
+        // Apuntado: ratón, o táctil (mitad derecha apunta; si solo usas el
+        // joystick izquierdo, ZERO dispara hacia donde se mueve)
+        if let Some(p) = self.touch_aim {
+            let v = p - self.player.pos;
+            if v.length_squared() > 16.0 {
+                self.player.facing = v.normalize();
+            }
+        } else if self.touch_move_id.is_some() {
+            let v = self.touch_move_vec;
+            if v.length_squared() > 0.03 {
+                self.player.facing = v.normalize();
+            }
+        } else {
+            let v = mouse_virtual() - self.player.pos;
+            if v.length_squared() > 16.0 {
+                self.player.facing = v.normalize();
+            }
         }
         // Modo de desarrollo: apuntar al enemigo o jefe más cercano
         if self.dev_auto {
@@ -2491,6 +2601,15 @@ impl Game {
 
     fn draw(&self) {
         let t = get_time() as f32;
+        clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
+        // Escala la vista virtual 1280×720 a cualquier tamaño de ventana o pantalla
+        let (scale, _, _) = view_map();
+        let cam = Camera2D {
+            target: vec2(W / 2.0, H / 2.0),
+            zoom: vec2(2.0 / (W * scale), 2.0 / (H * scale)),
+            ..Default::default()
+        };
+        set_camera(&cam);
         match self.screen {
             Screen::Title => self.draw_title(t),
             Screen::Intro(i) => self.draw_intro(i, t),
@@ -2514,6 +2633,29 @@ impl Game {
             Screen::Victory => {
                 self.draw_world(t);
                 self.draw_victory(t);
+            }
+        }
+        // Ayudas táctiles por encima de todo (joystick y mira)
+        self.draw_touch_controls();
+        set_default_camera();
+    }
+
+    fn draw_touch_controls(&self) {
+        if let Some(_) = self.touch_move_id {
+            let o = self.touch_move_origin;
+            draw_circle(o.x, o.y, 62.0, Color::new(0.03, 0.05, 0.07, 0.32));
+            draw_circle_lines(o.x, o.y, 62.0, 2.4, alpha(cyan(), 0.5));
+            let k = o + self.touch_move_vec * 62.0;
+            draw_circle(k.x, k.y, 27.0, alpha(cyan(), 0.34));
+            draw_circle_lines(k.x, k.y, 27.0, 2.2, alpha(cyan(), 0.9));
+            draw_circle(k.x, k.y, 6.0, alpha(cyan(), 0.9));
+        }
+        if self.screen == Screen::Playing {
+            if let Some(p) = self.touch_aim {
+                let z = self.player.pos;
+                draw_line(z.x, z.y, p.x, p.y, 1.3, alpha(yellow(), 0.2));
+                draw_circle_lines(p.x, p.y, 24.0, 2.2, alpha(yellow(), 0.75));
+                draw_circle(p.x, p.y, 4.0, alpha(yellow(), 0.85));
             }
         }
     }
@@ -2556,6 +2698,37 @@ fn panel(x: f32, y: f32, w: f32, h: f32, fill: Color, border: Color) {
 
 fn dim_screen(a: f32) {
     draw_rectangle(0.0, 0.0, W, H, Color::new(0.01, 0.015, 0.025, a));
+}
+
+// ---------------------------------------------------------------------------
+// Vista escalable (ventana redimensionable / navegador) y puntero táctil
+// ---------------------------------------------------------------------------
+
+/// Devuelve (escala, offset_x, offset_y) que encaja el lienzo virtual 1280×720
+/// centrado dentro de la ventana real (con bandas negras si hace falta).
+fn view_map() -> (f32, f32, f32) {
+    let sw = screen_width().max(1.0);
+    let sh = screen_height().max(1.0);
+    let scale = (sw / W).min(sh / H).max(0.01);
+    let ox = (sw - W * scale) * 0.5;
+    let oy = (sh - H * scale) * 0.5;
+    (scale, ox, oy)
+}
+
+fn to_virtual(x: f32, y: f32) -> Vec2 {
+    let (s, ox, oy) = view_map();
+    vec2((x - ox) / s, (y - oy) / s)
+}
+
+fn mouse_virtual() -> Vec2 {
+    let (mx, my) = mouse_position();
+    to_virtual(mx, my)
+}
+
+/// Clic de ratón o toque nuevo en pantalla.
+fn tap_pressed() -> bool {
+    is_mouse_button_pressed(MouseButton::Left)
+        || touches().iter().any(|t| t.phase == TouchPhase::Started)
 }
 
 fn hp_color(ratio: f32) -> Color {
@@ -3758,7 +3931,8 @@ impl Game {
 
         // Menú principal: Iniciar misión / Cómo jugar / Salir
         let pulse = 0.72 + 0.28 * (t * 3.4).sin();
-        let (mx, my) = mouse_position();
+        let mp = self.pointer();
+        let (mx, my) = (mp.x, mp.y);
         let items = [
             ("INICIAR MISIÓN", yellow()),
             ("CÓMO JUGAR", cyan()),
@@ -3824,7 +3998,7 @@ impl Game {
 
         text_centered(
             &self.font,
-            "W S / flechas para elegir  ·  ENTER o CLIC para confirmar  ·  ratón y clic",
+            "W S / flechas o toque para elegir  ·  ENTER o CLIC para confirmar",
             W / 2.0,
             626.0,
             13.0,
@@ -3833,7 +4007,7 @@ impl Game {
 
         text_centered(
             &self.font,
-            "v0.3  ·  Vertical slice — Zona 1 de 5  ·  Rust + Macroquad",
+            "v0.4  ·  Zona 1 de 5  ·  Rust + Macroquad  ·  Web (WASM) y táctil",
             W / 2.0,
             688.0,
             13.0,
@@ -3843,6 +4017,41 @@ impl Game {
         if self.show_help {
             self.draw_help(t);
         }
+        if self.show_bye {
+            self.draw_bye(t);
+        }
+    }
+
+    fn draw_bye(&self, t: f32) {
+        dim_screen(0.9);
+        text_centered(
+            &self.bold,
+            "FIN DE LA TRANSMISIÓN",
+            W / 2.0,
+            290.0,
+            44.0,
+            cyan(),
+        );
+        draw_rectangle(W / 2.0 - 190.0, 314.0, 380.0, 3.0, alpha(cyan(), 0.7));
+        draw_wrapped_centered(
+            &self.font,
+            "Gracias por jugar a ZERO: El Último Protocolo.\nPuedes cerrar esta pestaña o volver al menú para seguir jugando.",
+            W / 2.0,
+            366.0,
+            760.0,
+            20.0,
+            32.0,
+            rgb(0.86, 0.91, 0.96),
+        );
+        let pulse = 0.7 + 0.3 * (t * 3.2).sin();
+        text_centered(
+            &self.bold,
+            "ESC / ENTER / CLIC para volver al menú",
+            W / 2.0,
+            500.0,
+            17.0,
+            alpha(cyan(), pulse),
+        );
     }
 
     fn draw_help(&self, t: f32) {
@@ -3873,6 +4082,20 @@ impl Game {
             text(&self.bold, k, lx, y, 15.0, rgb(0.9, 0.94, 0.98));
             text(&self.font, v, lx + 228.0, y, 15.0, alpha(dim(), 0.95));
         }
+
+        // Controles táctiles (móvil / tablet / navegador)
+        let ty = py + 146.0 + 8.0 * 30.0 + 4.0;
+        text(&self.bold, "TÁCTIL (MÓVIL / TABLET)", lx, ty, 15.0, alpha(cyan(), 0.95));
+        draw_wrapped(
+            &self.font,
+            "Mitad izquierda: arrastra para moverte. Mitad derecha: toca o arrastra para apuntar. Con el disparo AUTO activado, ZERO ataca solo.",
+            lx,
+            ty + 24.0,
+            540.0,
+            14.0,
+            21.0,
+            alpha(rgb(0.82, 0.88, 0.94), 0.94),
+        );
 
         // Columna derecha: bucle de juego
         let rx = px + 600.0;
@@ -4025,7 +4248,8 @@ impl Game {
         };
         text_centered(&self.font, &sub, W / 2.0, 128.0, 18.0, alpha(dim(), 0.95));
 
-        let (mx, my) = mouse_position();
+        let mp = self.pointer();
+        let (mx, my) = (mp.x, mp.y);
         let n = self.choices.len();
         for i in 0..n {
             let kind = self.choices[i];
@@ -4180,7 +4404,8 @@ impl Game {
         draw_poly(W / 2.0 - sw / 2.0 - 18.0, 132.0, 4, 9.0, t * 0.6, yellow());
         text(&self.bold, &scrap_str, W / 2.0 - sw / 2.0, 142.0, 27.0, yellow());
 
-        let (mx, my) = mouse_position();
+        let mp = self.pointer();
+        let (mx, my) = (mp.x, mp.y);
         for i in 0..self.offers.len().min(4) {
             let offer = self.offers[i];
             let (x, y, w, h) = shop_card_rect(i);

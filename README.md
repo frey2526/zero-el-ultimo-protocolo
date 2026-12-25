@@ -6,8 +6,22 @@ Juego 2D de acción tipo *Survivors / Brotato* hecho en **Rust + Macroquad**, ba
 
 Este repositorio contiene el **vertical slice de la Zona 1: NEXUS**, el primero de las 5 zonas previstas.
 
-## Estado actual (v0.3)
+## ▶ Jugar ahora en el navegador (PC, Android, iPhone/iPad)
 
+**https://frey2526.github.io/zero-el-ultimo-protocolo/**
+
+Se compila a WebAssembly y se publica con GitHub Pages desde `docs/`. No hace falta instalar nada: abre el enlace en Chrome, Firefox, Edge, Safari o Brave (en PC o móvil) y pulsa **Iniciar misión**.
+
+- **En PC**: teclado y ratón (ver controles abajo).
+- **En Android / iOS (navegador)**: controles táctiles.
+  - **Mitad izquierda de la pantalla**: arrastra para mover a ZERO (joystick virtual).
+  - **Mitad derecha**: toca o arrastra para apuntar. Con el disparo AUTO (por defecto), ZERO dispara solo hacia donde apuntas o te mueves.
+  - En menús, intro, subida de nivel y tienda: **toca** para elegir/avanzar.
+- **APK nativo de Android**: Macroquad soporta Android, pero compilar un APK requiere instalar Android SDK + NDK y la herramienta `cargo-quad-android`; es bastante más pesado que la versión web. La versión web con táctil ya se juega en Android sin instalar nada. Si más adelante se quiere APK, se puede agregar.
+
+## Estado actual (v0.4)
+
+- **Web (WASM) y táctil**: versión jugable en el navegador (publicada en GitHub Pages) con escalado a cualquier pantalla, joystick táctil izquierdo, apuntado táctil derecho y menús táctiles. También escala la vista en ventana de escritorio de cualquier tamaño.
 - **Menú de inicio**: `INICIAR MISIÓN`, `CÓMO JUGAR` y `SALIR`, navegable con teclado (`W S` / flechas + `ENTER`) o con el ratón.
 - **ZERO como robot humanoide**: torso blindado, cabeza con visor, hombreras, mochila/propulsor, piernas con zancada al caminar y arma visible que apunta hacia el ratón.
 - **Arena con ambiente real**: calle de asfalto en ruinas con aceras, bordillos, líneas viales desgastadas, pasos de cebra, grietas, manchas de aceite, escombros y muro perimetral con franjas de peligro.
@@ -70,7 +84,23 @@ La ventana lógica es de 1280×720 y se puede redimensionar.
 | `R` | Renovar la tienda (reroll) |
 | `ENTER` / `Espacio` | Avanzar en intro, confirmar en el menú, siguiente oleada |
 
+### Controles táctiles (móvil / tablet)
+
+| Gesto | Acción |
+|---|---|
+| Arrastrar en la mitad izquierda | Mover a ZERO (joystick virtual) |
+| Tocar / arrastrar en la mitad derecha | Apuntar (y disparar con AUTO) |
+| Tocar en menús, intro, cartas y tienda | Elegir / avanzar / comprar |
+
 Las pantallas de menú, ayuda, intro y fin también aceptan **clic izquierdo** para avanzar.
+
+## Compilar la versión web
+
+```bash
+bash web/build.sh    # compila a wasm32-unknown-unknown y copia el resultado a docs/
+```
+
+Luego sirve `docs/` por HTTP (por ejemplo `python3 -m http.server 8000 --directory docs`) y abre `http://localhost:8000/`. GitHub Pages publica automáticamente `docs/` en la rama `master`. Archivos fuente de la web en `web/`: `index.html`, `mq_js_bundle.js` (pegamento JS de Macroquad/miniquad) y `build.sh`.
 
 ## Bucle de juego
 
@@ -97,7 +127,9 @@ Las pantallas de menú, ayuda, intro y fin también aceptan **clic izquierdo** p
 ├── Cargo.toml / Cargo.lock     Dependencias (macroquad 0.4.16)
 ├── .cargo/config.toml          Enlazador lld (opcional)
 ├── assets/fonts/               DejaVu Sans y DejaVu Sans Bold (tildes y ñ)
-└── src/main.rs                 Todo el juego: lógica, dibujo e historia
+├── src/main.rs                 Todo el juego: lógica, dibujo e historia
+├── web/                        index.html, mq_js_bundle.js y build.sh (versión navegador)
+└── docs/                       Build publicado en GitHub Pages (index.html + .wasm + .js)
 ```
 
 `src/main.rs` está organizado por secciones: constantes, utilidades de texto, datos (armas, objetos, mejoras), estado del juego, lógica (`update*`), dibujo de arena/robot/enemigos/jefe, HUD y pantallas.
@@ -122,6 +154,7 @@ ZERO_DEV_SCREEN=arsenal ZERO_DEV_AUTO=1 cargo run --release
 ## Roadmap
 
 - [x] Menú de inicio (Iniciar misión / Cómo jugar / Salir).
+- [x] Versión navegador (WASM) publicada en GitHub Pages + controles táctiles (Android/iOS).
 - [x] Zona 1 — **NEXUS** (IA de redes): vertical slice jugable.
 - [ ] Zona 2 — **ATHENA** (protectora de las ciudades): mapa nuevo y enemigos propios.
 - [ ] Zona 3 — **GENESIS** (fábricas y creación): mapa nuevo y enemigos propios.
