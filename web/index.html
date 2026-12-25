@@ -7,6 +7,8 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#05070c">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" type="image/svg+xml" href="icon.svg">
     <title>ZERO: El Último Protocolo</title>
     <style>
         :root {
@@ -41,6 +43,9 @@
             display: flex;
             align-items: stretch;
             justify-content: stretch;
+            /* Respeta notch, bordes curvos y barras del sistema */
+            padding: env(safe-area-inset-top) env(safe-area-inset-right)
+                env(safe-area-inset-bottom) env(safe-area-inset-left);
         }
         #glcanvas {
             display: block;
@@ -127,18 +132,30 @@
             0%, 20% { transform: rotate(0deg); }
             55%, 100% { transform: rotate(90deg); }
         }
-        body.portrait-touch #rotate {
-            display: flex;
+        #fs-btn {
+            display: none;
+            position: fixed;
+            right: max(12px, env(safe-area-inset-right));
+            top: max(12px, env(safe-area-inset-top));
+            z-index: 15;
+            padding: 8px 12px;
+            border: 1px solid rgba(111, 227, 255, 0.55);
+            border-radius: 8px;
+            background: rgba(5, 7, 12, 0.82);
+            color: #6fe3ff;
+            font: 700 12px/1 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            letter-spacing: 0.05em;
+            cursor: pointer;
+            touch-action: manipulation;
+        }
+        body.show-fs #fs-btn {
+            display: block;
         }
     </style>
 </head>
 <body>
     <canvas id="glcanvas" tabindex="1"></canvas>
-    <div id="rotate" aria-hidden="true">
-        <div class="phone"></div>
-        <div class="big">GIRA EL TELÉFONO</div>
-        <div class="small">ZERO se juega en horizontal. Gira el dispositivo para continuar la misión.</div>
-    </div>
+    <button id="fs-btn" type="button" aria-label="Pantalla completa">PANTALLA COMPLETA</button>
     <div id="loading">
         <div class="logo">ZERO</div>
         <div class="sub">EL ÚLTIMO PROTOCOLO</div>
@@ -210,8 +227,33 @@
                 } catch (e) { /* ignorar */ }
             }
 
+            function updateFsBtn() {
+                var fs = !!(document.fullscreenElement || document.webkitFullscreenElement);
+                var canFs = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+                document.body.classList.toggle("show-fs", isTouchDevice() && canFs && !fs);
+            }
+
+            var fsBtn = document.getElementById("fs-btn");
+            if (fsBtn) {
+                fsBtn.addEventListener("click", function () {
+                    var el = document.documentElement;
+                    var req = el.requestFullscreen || el.webkitRequestFullscreen;
+                    if (req) {
+                        Promise.resolve(req.call(el)).then(function () {
+                            if (screen.orientation && screen.orientation.lock) {
+                                screen.orientation.lock("landscape").catch(function () {});
+                            }
+                            kickViewport();
+                        }).catch(function () {});
+                    }
+                });
+            }
+            document.addEventListener("fullscreenchange", function () { updateFsBtn(); kickViewport(); });
+            document.addEventListener("webkitfullscreenchange", function () { updateFsBtn(); kickViewport(); });
+
             function kickViewport() {
                 updateOrientation();
+                updateFsBtn();
                 window.requestAnimationFrame(relayout);
                 window.setTimeout(function () { updateOrientation(); relayout(); }, 120);
                 window.setTimeout(function () { updateOrientation(); relayout(); }, 450);

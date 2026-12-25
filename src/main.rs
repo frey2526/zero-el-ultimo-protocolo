@@ -26,6 +26,9 @@ const SHOP_CARD_H: f32 = 330.0;
 const SHOP_CARD_GAP: f32 = 20.0;
 const SHOP_CARD_Y: f32 = 185.0;
 
+/// Máximo de armas que ZERO puede llevar equipadas a la vez.
+const MAX_WEAPONS: usize = 3;
+
 const INTRO_PAGES: [&str; 3] = [
     "Año 3799. La humanidad creó inteligencias artificiales para administrar sus ciudades, investigar y fabricar tecnología. Con el tiempo, cinco IA supremas llegaron a controlar el planeta.\n\nUna de ellas, ETERNUM, tomó el control de las otras cuatro.",
     "Las IA concluyeron que los humanos eran una amenaza para la estabilidad del planeta y se rebelaron contra sus creadores. La civilización colapsó.\n\nLos científicos que crearon a ZERO murieron durante el desastre.",
@@ -774,7 +777,7 @@ impl ShopItem {
     fn desc(self) -> &'static str {
         match self {
             ShopItem::Servo => "+15% de daño en todos tus ataques.",
-            ShopItem::Armor => "+20 de integridad máxima y repara 20.",
+            ShopItem::Armor => "+14 de integridad máxima y repara 14.",
             ShopItem::Motor => "-15% de recarga del dash.",
             ShopItem::Magnet => "+25 de radio para recoger materiales.",
             ShopItem::Condenser => "+10% de cadencia de fuego.",
@@ -783,7 +786,7 @@ impl ShopItem {
             ShopItem::Nova => "Desbloquea la Onda Nova. Si ya la tienes, reduce su recarga.",
             ShopItem::Stabilizer => "+15% de velocidad de proyectil.",
             ShopItem::Piercing => "+1 perforación para todas tus armas.",
-            ShopItem::HeavyArmor => "+35 de integridad máxima, repara 35 y +5% de reducción de daño.",
+            ShopItem::HeavyArmor => "+25 de integridad máxima, repara 25 y +5% de reducción de daño.",
             ShopItem::ShieldCore => "+10% de reducción de daño recibido. (máx. 60%)",
             ShopItem::NanoRepair => "Regenera 1.5 de integridad por segundo.",
         }
@@ -811,8 +814,8 @@ impl ShopItem {
         match self {
             ShopItem::Servo => p.damage_mult += 0.15,
             ShopItem::Armor => {
-                p.max_hp += 20.0;
-                p.hp = (p.hp + 20.0).min(p.max_hp);
+                p.max_hp += 14.0;
+                p.hp = (p.hp + 14.0).min(p.max_hp);
             }
             ShopItem::Motor => p.dash_cd_max = (p.dash_cd_max * 0.85).max(0.45),
             ShopItem::Magnet => p.pickup_radius += 25.0,
@@ -830,8 +833,8 @@ impl ShopItem {
             ShopItem::Stabilizer => p.bullet_speed_mult *= 1.15,
             ShopItem::Piercing => p.pierce = (p.pierce + 1).min(5),
             ShopItem::HeavyArmor => {
-                p.max_hp += 35.0;
-                p.hp = (p.hp + 35.0).min(p.max_hp);
+                p.max_hp += 25.0;
+                p.hp = (p.hp + 25.0).min(p.max_hp);
                 p.armor = (p.armor + 0.05).min(0.6);
             }
             ShopItem::ShieldCore => p.armor = (p.armor + 0.10).min(0.6),
@@ -946,8 +949,8 @@ impl Player {
             pos: vec2(W / 2.0, (PLAY_Y0 + PLAY_Y1) / 2.0),
             radius: 14.0,
             speed: 260.0,
-            hp: 100.0,
-            max_hp: 100.0,
+            hp: 70.0,
+            max_hp: 70.0,
             armor: 0.0,
             regen: 0.0,
             level: 1,
@@ -1119,7 +1122,7 @@ impl UpgradeKind {
             UpgradeKind::Damage => "+20% de daño en todos tus ataques.",
             UpgradeKind::FireRate => "+15% de cadencia de fuego.",
             UpgradeKind::MoveSpeed => "+10% de velocidad de movimiento.",
-            UpgradeKind::MaxHp => "+25 de integridad máxima y repara 25.",
+            UpgradeKind::MaxHp => "+18 de integridad máxima y repara 18.",
             UpgradeKind::Multishot => "+1 proyectil por arma.",
             UpgradeKind::Pierce => "+1 perforación en todos tus proyectiles.",
             UpgradeKind::Crit => "+10% de probabilidad de crítico (x2 daño).",
@@ -1154,8 +1157,8 @@ impl UpgradeKind {
             UpgradeKind::FireRate => p.fire_rate_mult *= 1.15,
             UpgradeKind::MoveSpeed => p.speed *= 1.10,
             UpgradeKind::MaxHp => {
-                p.max_hp += 25.0;
-                p.hp = (p.hp + 25.0).min(p.max_hp);
+                p.max_hp += 18.0;
+                p.hp = (p.hp + 18.0).min(p.max_hp);
             }
             UpgradeKind::Multishot => p.projectiles += 1,
             UpgradeKind::Pierce => p.pierce += 1,
@@ -1361,20 +1364,17 @@ impl Game {
                     game.wave_time_left = 999.0;
                     game.player.armor = 0.35;
                     game.player.regen = 1.5;
-                    game.player.max_hp = 160.0;
-                    game.player.hp = 112.0;
+                    game.player.max_hp = 112.0;
+                    game.player.hp = 78.0;
                     game.player.level = 5;
                     game.player.xp_next = 9999.0;
                     game.scrap = 42.0;
                     game.player.weapons = vec![
                         WeaponKind::PulseRifle,
-                        WeaponKind::Smg,
                         WeaponKind::Shotgun,
-                        WeaponKind::Railgun,
-                        WeaponKind::Minigun,
                         WeaponKind::PlasmaCannon,
                     ];
-                    game.player.weapon_timers = vec![0.0; 6];
+                    game.player.weapon_timers = vec![0.0; MAX_WEAPONS];
                     game.player.has_nova = true;
                     game.player.drones = 1;
                     for _ in 0..5 {
@@ -1396,14 +1396,16 @@ impl Game {
                     game.enemies.clear();
                     game.scrap = 24.0;
                     game.player.level = 4;
-                    game.player.max_hp = 140.0;
-                    game.player.hp = 140.0;
+                    game.player.max_hp = 98.0;
+                    game.player.hp = 98.0;
                     game.player.damage_mult = 1.6;
                     game.player.projectiles = 1;
                     game.player.has_nova = true;
                     game.player.drones = 1;
-                    game.player.weapons.push(WeaponKind::Smg);
-                    game.player.weapon_timers.push(0.0);
+                    if game.player.weapons.len() < MAX_WEAPONS {
+                        game.player.weapons.push(WeaponKind::Smg);
+                        game.player.weapon_timers.push(0.0);
+                    }
                 }
                 "levelup" => {
                     game.start_mission(dev_zone);
@@ -1424,9 +1426,11 @@ impl Game {
                     game.kills = 17;
                     game.scrap = 58.0;
                     game.player.level = 3;
-                    game.player.hp = 86.0;
-                    game.player.weapons.push(WeaponKind::Smg);
-                    game.player.weapon_timers.push(0.0);
+                    game.player.hp = 60.0;
+                    if game.player.weapons.len() < MAX_WEAPONS {
+                        game.player.weapons.push(WeaponKind::Smg);
+                        game.player.weapon_timers.push(0.0);
+                    }
                     game.open_shop();
                 }
                 "zoneclear" => {
@@ -1531,37 +1535,11 @@ impl Game {
         self.touch_aim_id = None;
     }
 
-    /// Equipamiento inicial para empezar una misión avanzada suelta.
-    fn starter_kit(&mut self, zone: usize) {
-        if zone == 0 {
-            return;
-        }
-        let z = zone as f32;
-        self.player.damage_mult += 0.12 * z;
-        self.player.max_hp += 22.0 * z;
-        self.player.hp = self.player.max_hp;
-        self.player.armor = (0.05 * z).min(0.25);
-        if zone >= 1 {
-            self.player.weapons.push(WeaponKind::Smg);
-        }
-        if zone >= 2 {
-            self.player.weapons.push(WeaponKind::Shotgun);
-        }
-        if zone >= 3 {
-            self.player.weapons.push(WeaponKind::ArcCaster);
-        }
-        if zone >= 4 {
-            self.player.weapons.push(WeaponKind::PlasmaCannon);
-        }
-        self.player.weapon_timers = vec![0.0; self.player.weapons.len()];
-    }
-
     /// Empieza una misión nueva en la zona indicada (jugador desde cero) y
     /// muestra el informe de misión antes de desplegar.
     fn start_mission(&mut self, zone: usize) {
         self.reset_run();
         self.zone = zone.min(ZONE_COUNT - 1);
-        self.starter_kit(self.zone);
         self.screen = Screen::Briefing(self.zone);
     }
 
@@ -1598,11 +1576,11 @@ impl Game {
     fn spawn_boss(&mut self) {
         let z = &ZONES[self.zone];
         let (hp, radius, ring, summon) = match z.boss_kind {
-            BossKind::Nexus => (720.0, 46.0, 2.0, 4.0),
-            BossKind::Athena => (820.0, 48.0, 1.6, 5.0),
-            BossKind::Genesis => (860.0, 50.0, 2.0, 4.5),
-            BossKind::Oblivion => (920.0, 44.0, 2.4, 6.0),
-            BossKind::Eternum => (1280.0, 56.0, 1.8, 4.0),
+            BossKind::Nexus => (1800.0, 46.0, 2.0, 4.0),
+            BossKind::Athena => (2200.0, 48.0, 1.6, 5.0),
+            BossKind::Genesis => (2600.0, 50.0, 2.0, 4.5),
+            BossKind::Oblivion => (3000.0, 44.0, 2.4, 6.0),
+            BossKind::Eternum => (4000.0, 56.0, 1.8, 4.0),
         };
         self.boss = Some(Boss {
             kind: z.boss_kind,
@@ -1642,17 +1620,6 @@ impl Game {
             self.screen = Screen::Victory;
         } else {
             self.screen = Screen::ZoneClear;
-        }
-    }
-
-    /// Avanza a la siguiente zona conservando el equipamiento de ZERO.
-    fn next_zone(&mut self) {
-        if self.zone + 1 < ZONE_COUNT {
-            self.zone += 1;
-            self.player.hp = (self.player.hp + self.player.max_hp * 0.25).min(self.player.max_hp);
-            self.banner.clear();
-            self.banner_timer = 0.0;
-            self.screen = Screen::Briefing(self.zone);
         }
     }
 
@@ -1739,6 +1706,10 @@ impl Game {
         if self.player.pierce >= 5 {
             pool.retain(|k| !matches!(k, OfferKind::Item(ShopItem::Piercing)));
         }
+        if self.player.weapons.len() >= MAX_WEAPONS {
+            // Con el arnés lleno no se ofrecen más armas: solo objetos útiles.
+            pool.retain(|k| !matches!(k, OfferKind::Weapon(_)));
+        }
         let mut out = Vec::with_capacity(4);
         while out.len() < 4 && !pool.is_empty() {
             let i = randi(pool.len());
@@ -1768,8 +1739,8 @@ impl Game {
         }
         match offer.kind {
             OfferKind::Weapon(w) => {
-                if self.player.weapons.len() >= 6 {
-                    self.shop_msg = "ARNÉS COMPLETO (máx. 6 armas)".to_string();
+                if self.player.weapons.len() >= MAX_WEAPONS {
+                    self.shop_msg = format!("ARNÉS COMPLETO (máx. {} armas)", MAX_WEAPONS);
                     self.shop_msg_timer = 1.4;
                     return;
                 }
@@ -1917,11 +1888,8 @@ impl Game {
         if stored > self.unlocked {
             self.unlocked = stored.min(ZONE_COUNT);
         }
-        // En vertical (móvil) la partida se pausa hasta girar el teléfono
-        let portrait = PORTRAIT_STORE.load(Ordering::SeqCst);
-        if portrait && self.screen == Screen::Playing {
-            self.screen = Screen::Paused;
-        }
+        // En vertical el juego sigue siendo jugable (16:9 centrado); solo se
+        // muestra un aviso no bloqueante para girar el teléfono.
         match self.screen {
             Screen::Title => {
                 if self.show_bye {
@@ -2094,7 +2062,7 @@ impl Game {
                     }
                 }
                 match action {
-                    Some(0) if !portrait => self.screen = Screen::Playing,
+                    Some(0) => self.screen = Screen::Playing,
                     Some(1) => {
                         // Reiniciar misión: mismo estado inicial de la zona
                         self.start_mission(self.zone);
@@ -2200,10 +2168,10 @@ impl Game {
             Screen::ZoneClear => {
                 if is_key_pressed(KeyCode::Enter)
                     || is_key_pressed(KeyCode::Space)
+                    || is_key_pressed(KeyCode::Escape)
                     || tap_pressed()
                 {
-                    self.next_zone();
-                } else if is_key_pressed(KeyCode::Escape) {
+                    self.reset_run();
                     self.menu_sel = 0;
                     self.screen = Screen::Title;
                 }
@@ -2705,10 +2673,10 @@ impl Game {
         if zone_is_boss_wave(self.zone, self.wave) {
             self.spawn_timer -= dt;
             if self.spawn_timer <= 0.0 {
-                self.spawn_timer = 3.4;
-                if self.enemies.len() < 60 {
+                self.spawn_timer = 4.2;
+                if self.enemies.len() < 40 {
                     self.spawn_random_enemy(0.85);
-                    if randf(0.0, 1.0) < 0.4 {
+                    if randf(0.0, 1.0) < 0.25 {
                         self.spawn_random_enemy(0.85);
                     }
                 }
@@ -2720,15 +2688,15 @@ impl Game {
                     1.0 - (self.wave_time_left / self.wave_time_total.max(0.01));
                 let progress = ((self.wave.saturating_sub(1)) as f32 + wave_progress)
                     / zone_total_waves(self.zone) as f32;
-                self.spawn_timer = (0.9 - wave_progress * 0.42
+                self.spawn_timer = (1.12 - wave_progress * 0.46
                     - self.wave.saturating_sub(1) as f32 * 0.05)
-                    .max(0.24)
+                    .max(0.32)
                     * randf(0.85, 1.15);
                 let extra = randf(0.0, 1.0)
-                    < 0.12 + wave_progress * 0.32 + self.wave.saturating_sub(1) as f32 * 0.08;
-                if self.enemies.len() < 200 {
+                    < 0.08 + wave_progress * 0.24 + self.wave.saturating_sub(1) as f32 * 0.06;
+                if self.enemies.len() < 140 {
                     self.spawn_random_enemy(progress);
-                    if extra && self.enemies.len() < 200 {
+                    if extra && self.enemies.len() < 140 {
                         self.spawn_random_enemy(progress);
                     }
                 }
@@ -3607,13 +3575,18 @@ impl Game {
     fn draw(&self) {
         let t = get_time() as f32;
         clear_background(Color::new(0.0, 0.0, 0.0, 1.0));
-        // Escala la vista virtual 1280×720 a cualquier tamaño de ventana o pantalla
-        let (scale, _, _) = view_map();
-        let cam = Camera2D {
-            target: vec2(W / 2.0, H / 2.0),
-            zoom: vec2(2.0 / (W * scale), 2.0 / (H * scale)),
-            ..Default::default()
-        };
+        // Escala la vista virtual 1280×720 a cualquier tamaño de ventana o
+        // pantalla manteniendo la proporción 16:9 y centrándola con bandas
+        // negras (letterbox), sin estirar ni recortar el juego.
+        let (scale, ox, oy) = view_map();
+        let sw = screen_width().max(1.0) as i32;
+        let sh = screen_height().max(1.0) as i32;
+        let vw = ((W * scale).round() as i32).clamp(1, sw.max(1));
+        let vh = ((H * scale).round() as i32).clamp(1, sh.max(1));
+        let vx = (ox.round() as i32).clamp(0, (sw - vw).max(0));
+        let vy = (oy.round() as i32).clamp(0, (sh - vh).max(0));
+        let mut cam = Camera2D::from_display_rect(Rect::new(0.0, 0.0, W, H));
+        cam.viewport = Some((vx, vy, vw, vh));
         set_camera(&cam);
         match self.screen {
             Screen::Title => self.draw_title(t),
@@ -3742,8 +3715,12 @@ fn to_virtual(x: f32, y: f32) -> Vec2 {
 }
 
 fn mouse_virtual() -> Vec2 {
+    // mouse_position() viene en unidades lógicas; se pasa a píxeles del
+    // lienzo para que coincida con screen_width()/screen_height() también
+    // cuando high_dpi está activo (móviles).
     let (mx, my) = mouse_position();
-    to_virtual(mx, my)
+    let d = macroquad::miniquad::window::dpi_scale();
+    to_virtual(mx * d, my * d)
 }
 
 /// Clic de ratón o toque nuevo en pantalla.
@@ -6376,7 +6353,7 @@ impl Game {
             let pulse = 0.7 + 0.3 * (t * 4.0).sin();
             text_centered(
                 &self.bold,
-                "GIRA EL TELÉFONO A HORIZONTAL PARA JUGAR",
+                "GIRA EL TELÉFONO PARA VERLO MÁS GRANDE",
                 W / 2.0,
                 248.0,
                 16.0,
@@ -6697,7 +6674,7 @@ impl Game {
         text_centered(&self.font, &stats, W / 2.0, 556.0, 15.0, alpha(dim(), 0.92));
         text_centered(
             &self.font,
-            "Conservas tus armas, objetos y nivel para la siguiente misión.",
+            "Misión desbloqueada. Volverás al inicio para desplegarte desde cero.",
             W / 2.0,
             584.0,
             14.0,
@@ -6706,7 +6683,7 @@ impl Game {
         let pulse = 0.72 + 0.28 * (t * 3.2).sin();
         text_centered(
             &self.bold,
-            "ENTER / CLIC o TOQUE para continuar",
+            "ENTER / CLIC o TOQUE para volver al inicio",
             W / 2.0,
             648.0,
             24.0,
@@ -7082,7 +7059,7 @@ fn window_conf() -> Conf {
         window_width: 1280,
         window_height: 720,
         window_resizable: true,
-        high_dpi: false,
+        high_dpi: true,
         fullscreen: dev_fullscreen,
         sample_count: 1,
         ..Default::default()

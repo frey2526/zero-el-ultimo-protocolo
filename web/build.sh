@@ -11,7 +11,9 @@ cargo build --release --target wasm32-unknown-unknown
 mkdir -p docs
 cp web/index.html docs/index.html
 cp web/mq_js_bundle.js docs/mq_js_bundle.js
+cp web/manifest.webmanifest docs/manifest.webmanifest
+cp web/icon.svg docs/icon.svg
 cp target/wasm32-unknown-unknown/release/zero_el_ultimo_protocolo.wasm docs/zero_el_ultimo_protocolo.wasm
 
-echo "Listo: docs/index.html, docs/mq_js_bundle.js y docs/zero_el_ultimo_protocolo.wasm"
+echo "Listo: docs/index.html, docs/mq_js_bundle.js, docs/manifest.webmanifest, docs/icon.svg y docs/zero_el_ultimo_protocolo.wasm"
 ls -lh docs/
