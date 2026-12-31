@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#05070c">
+    <title>ZERO: El Último Protocolo</title>
+    <style>
+        :root {
+            color-scheme: dark;
+        }
+        * {
+            box-sizing: border-box;
+            -webkit-tap-highlight-color: transparent;
+        }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background: #000;
+            overscroll-behavior: none;
+            touch-action: none;
+            -webkit-user-select: none;
+            user-select: none;
+            -webkit-touch-callout: none;
+            -webkit-text-size-adjust: 100%;
+            position: fixed;
+            inset: 0;
+        }
+        @supports (height: 100dvh) {
+            html, body {
+                height: 100dvh;
+            }
+        }
+        body {
+            display: flex;
+            align-items: stretch;
+            justify-content: stretch;
+        }
+        #glcanvas {
+            display: block;
+            flex: 1 1 auto;
+            width: 100%;
+            height: 100%;
+            min-width: 0;
+            min-height: 0;
+            outline: none;
+            background: #000;
+            touch-action: none;
+        }
+        #loading {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 14px;
+            padding: 24px;
+            background: #05070c;
+            color: #6fe3ff;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            z-index: 10;
+            transition: opacity 0.5s ease;
+            pointer-events: none;
+            text-align: center;
+        }
+        #loading .logo {
+            font-size: clamp(48px, 12vw, 120px);
+            font-weight: 800;
+            letter-spacing: 0.06em;
+            color: #eaf7ff;
+            text-shadow: 0 0 28px rgba(80, 210, 255, 0.55);
+        }
+        #loading .sub {
+            font-size: clamp(13px, 2.4vw, 18px);
+            color: #6fe3ff;
+            letter-spacing: 0.12em;
+        }
+        #loading .msg {
+            font-size: clamp(12px, 2vw, 14px);
+            color: #8fa3b8;
+        }
+        #loading.hidden {
+            opacity: 0;
+        }
+        #rotate {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 20;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 18px;
+            padding: 28px;
+            text-align: center;
+            background: rgba(3, 5, 9, 0.96);
+            color: #eaf7ff;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+        #rotate .phone {
+            width: 56px;
+            height: 94px;
+            border: 4px solid #6fe3ff;
+            border-radius: 12px;
+            box-shadow: 0 0 26px rgba(80, 210, 255, 0.35);
+            animation: rotate-hint 2s ease-in-out infinite;
+        }
+        #rotate .big {
+            font-size: clamp(22px, 6vw, 34px);
+            font-weight: 800;
+            letter-spacing: 0.04em;
+        }
+        #rotate .small {
+            max-width: 360px;
+            font-size: clamp(13px, 3.6vw, 16px);
+            line-height: 1.45;
+            color: #8fa3b8;
+        }
+        @keyframes rotate-hint {
+            0%, 20% { transform: rotate(0deg); }
+            55%, 100% { transform: rotate(90deg); }
+        }
+        body.portrait-touch #rotate {
+            display: flex;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="glcanvas" tabindex="1"></canvas>
+    <div id="rotate" aria-hidden="true">
+        <div class="phone"></div>
+        <div class="big">GIRA EL TELÉFONO</div>
+        <div class="small">ZERO se juega en horizontal. Gira el dispositivo para continuar la misión.</div>
+    </div>
+    <div id="loading">
+        <div class="logo">ZERO</div>
+        <div class="sub">EL ÚLTIMO PROTOCOLO</div>
+        <div class="msg" id="loading-msg">Cargando…</div>
+    </div>
+
+    <script src="mq_js_bundle.js"></script>
+    <script>
+        (function () {
+            "use strict";
+
+            var STORAGE_KEY = "zero_progreso";
+
+            function readProgress() {
+                try {
+                    var v = parseInt(window.localStorage.getItem(STORAGE_KEY) || "1", 10);
+                    if (!isFinite(v)) v = 1;
+                    return Math.max(1, Math.min(5, v));
+                } catch (e) {
+                    return 1;
+                }
+            }
+
+            function writeProgress(v) {
+                try {
+                    window.localStorage.setItem(STORAGE_KEY, String(v));
+                } catch (e) { /* almacenamiento no disponible */ }
+            }
+
+            var lastSaved = readProgress();
+
+            function isTouchDevice() {
+                try {
+                    return window.matchMedia("(pointer: coarse)").matches
+                        || window.matchMedia("(any-pointer: coarse)").matches
+                        || (navigator.maxTouchPoints > 0 && window.matchMedia("(hover: none)").matches);
+                } catch (e) {
+                    return false;
+                }
+            }
+
+            function isPortrait() {
+                var w = window.innerWidth || document.documentElement.clientWidth || 1;
+                var h = window.innerHeight || document.documentElement.clientHeight || 1;
+                return h > w * 1.02;
+            }
+
+            function exportsReady() {
+                return typeof wasm_exports !== "undefined" && wasm_exports && typeof wasm_exports.main === "function";
+            }
+
+            function updateOrientation() {
+                var portrait = isTouchDevice() && isPortrait();
+                document.body.classList.toggle("portrait-touch", portrait);
+                if (exportsReady() && typeof wasm_exports.zero_set_portrait === "function") {
+                    try {
+                        wasm_exports.zero_set_portrait(portrait ? 1 : 0);
+                    } catch (e) { /* módulo aún inicializando */ }
+                }
+            }
+
+            function relayout() {
+                if (!exportsReady() || typeof wasm_exports.resize !== "function") return;
+                try {
+                    var c = document.getElementById("glcanvas");
+                    if (c && typeof resize === "function") {
+                        resize(c, wasm_exports.resize);
+                    }
+                } catch (e) { /* ignorar */ }
+            }
+
+            function kickViewport() {
+                updateOrientation();
+                window.requestAnimationFrame(relayout);
+                window.setTimeout(function () { updateOrientation(); relayout(); }, 120);
+                window.setTimeout(function () { updateOrientation(); relayout(); }, 450);
+            }
+
+            window.addEventListener("resize", kickViewport);
+            window.addEventListener("orientationchange", function () {
+                window.setTimeout(kickViewport, 120);
+                window.setTimeout(kickViewport, 500);
+            });
+            window.addEventListener("pageshow", kickViewport);
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener("resize", kickViewport);
+                window.visualViewport.addEventListener("scroll", kickViewport);
+            }
+            document.addEventListener("visibilitychange", function () {
+                if (!document.hidden) kickViewport();
+            });
+
+            // Bloquea menú contextual, zoom por gesto y doble toque
+            document.addEventListener("contextmenu", function (e) { e.preventDefault(); }, { passive: false });
+            document.addEventListener("gesturestart", function (e) { e.preventDefault(); }, { passive: false });
+            document.addEventListener("dblclick", function (e) { e.preventDefault(); }, { passive: false });
+
+            // En el lienzo, evita scroll, rebote y zoom del navegador móvil
+            ["touchstart", "touchmove", "touchend", "touchcancel"].forEach(function (evt) {
+                document.addEventListener(evt, function (e) {
+                    if (e.target && e.target.id === "glcanvas") {
+                        e.preventDefault();
+                    }
+                }, { passive: false });
+            });
+
+            // Carga el juego (función global de mq_js_bundle.js)
+            load("zero_el_ultimo_protocolo.wasm");
+            kickViewport();
+
+            // Oculta la pantalla de carga cuando el módulo WASM ya está activo,
+            // restaura el progreso guardado y sincroniza la orientación.
+            var tries = 0;
+            var timer = setInterval(function () {
+                tries++;
+                if (exportsReady()) {
+                    clearInterval(timer);
+                    if (typeof wasm_exports.zero_restore_progress === "function") {
+                        try { wasm_exports.zero_restore_progress(lastSaved); } catch (e) { /* ignorar */ }
+                    }
+                    updateOrientation();
+                    relayout();
+                    var el = document.getElementById("loading");
+                    if (el) {
+                        el.classList.add("hidden");
+                        setTimeout(function () { el.style.display = "none"; }, 600);
+                    }
+                    var c = document.getElementById("glcanvas");
+                    if (c) c.focus();
+                } else if (tries > 90) {
+                    clearInterval(timer);
+                    var m = document.getElementById("loading-msg");
+                    if (m) m.textContent = "No se pudo cargar el juego. Recarga la página o usa un navegador con WebGL.";
+                }
+            }, 100);
+
+            // Guarda el progreso de campaña en localStorage cuando avanza.
+            setInterval(function () {
+                if (!exportsReady() || typeof wasm_exports.zero_progress !== "function") return;
+                try {
+                    var p = wasm_exports.zero_progress() | 0;
+                    if (p > lastSaved) {
+                        lastSaved = Math.max(1, Math.min(5, p));
+                        writeProgress(lastSaved);
+                    }
+                } catch (e) { /* ignorar */ }
+            }, 350);
+        })();
+    </script>
+
+<div id="dbg" style="position:fixed;left:4px;top:4px;z-index:9999;background:rgba(0,0,0,.85);color:#0f0;font:12px monospace;padding:6px;white-space:pre;pointer-events:none;max-width:96vw"></div>
+<script>
+(function(){
+ var el=document.getElementById('dbg');
+ function upd(){
+   var c=document.getElementById('glcanvas'); var r=c.getBoundingClientRect();
+   var cs=getComputedStyle(c);
+   el.textContent =
+     'inner='+innerWidth+'x'+innerHeight+' dpr='+devicePixelRatio+'\n'+
+     'canvas attr='+c.width+'x'+c.height+' css='+cs.width+'x'+cs.height+' rect='+r.left.toFixed(0)+','+r.top.toFixed(0)+' '+r.width.toFixed(0)+'x'+r.height.toFixed(0)+'\n'+
+     'body='+document.body.clientWidth+'x'+document.body.clientHeight+' html='+document.documentElement.clientWidth+'x'+document.documentElement.clientHeight+'\n'+
+     'vv='+(window.visualViewport?visualViewport.width.toFixed(0)+'x'+visualViewport.height.toFixed(0):'no')+' coarse='+matchMedia('(pointer: coarse)').matches+' highdpi='+window.high_dpi+'\n'+
+     'canvas css top='+cs.top+' left='+cs.left+' pos='+cs.position+' display='+cs.display;
+ }
+ setInterval(upd,300); upd();
+})();
+</script>
+</body>
+</html>

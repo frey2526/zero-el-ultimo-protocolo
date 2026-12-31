@@ -490,19 +490,19 @@ static UNLOCKED_STORE: AtomicU32 = AtomicU32::new(1);
 static PORTRAIT_STORE: AtomicBool = AtomicBool::new(false);
 
 /// Export para la web: restaura las misiones desbloqueadas guardadas.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub extern "C" fn zero_restore_progress(v: u32) {
     UNLOCKED_STORE.store(v.clamp(1, ZONE_COUNT as u32), Ordering::SeqCst);
 }
 
 /// Export para la web: consulta de misiones desbloqueadas.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub extern "C" fn zero_progress() -> u32 {
     UNLOCKED_STORE.load(Ordering::SeqCst)
 }
 
 /// Export para la web: 1 si el dispositivo está en vertical.
-#[unsafe(no_mangle)]
+#[no_mangle]
 pub extern "C" fn zero_set_portrait(v: u32) {
     PORTRAIT_STORE.store(v != 0, Ordering::SeqCst);
 }
